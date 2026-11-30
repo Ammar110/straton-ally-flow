@@ -5,6 +5,7 @@ import {
   CalendarOff,
   Clock,
   FileClock,
+  HardDrive,
   Home,
   KanbanSquare,
   LayoutDashboard,
@@ -98,6 +99,7 @@ export function getRailItems(user: AuthUser): NavItem[] {
       permission: 'attendance.self',
       matchPrefixes: ['/admin/attendance', '/employee/attendance'],
     },
+    { id: 'drive', label: 'Drive', href: '/drive', icon: HardDrive, permission: 'drive.use', matchPrefixes: ['/drive'] },
     {
       id: 'people',
       label: 'People',
@@ -249,6 +251,9 @@ export function getSidebarSections(user: AuthUser, pathname: string): NavSection
       break;
     case 'projects':
       sections = [{ id: 'projects', label: 'Projects', items: [], placeholder: 'Loading projects…' }];
+      break;
+    case 'drive':
+      sections = [{ id: 'drives', label: 'Drives', items: [], placeholder: 'Loading drives…' }];
       break;
     case 'flowmath':
     case 'flowpay':

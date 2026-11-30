@@ -1,3 +1,4 @@
+import { publicFileUrl, uploadAttachment } from "@/features/drive/attachments";
 import { supabase } from "@/integrations/supabase/client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -167,17 +168,13 @@ export async function uploadFlowPayCompanyLogo(file: File, companyName: string) 
     throw new Error("Please upload an image file.");
   }
 
-  const safeCompany = companyName.trim().replace(/[^a-zA-Z0-9._-]/g, "_") || "company";
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const path = `${safeCompany}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
-
-  const { error } = await db.storage
-    .from("managepay-company-logos")
-    .upload(path, file, { contentType: file.type, upsert: false });
-  if (error) throw error;
-
-  const { data } = db.storage.from("managepay-company-logos").getPublicUrl(path);
-  return data.publicUrl;
+  const { data } = await supabase.auth.getUser();
+  if (!data.user) throw new Error("Please sign in again.");
+  const extension = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "";
+  const named = new File([file], `${companyName.trim() || "company"} logo${extension}`, { type: file.type });
+  const id = await uploadAttachment(named, { kind: "logo", scopeId: data.user.id });
+  // Absolute, because invoices can be opened on a company's own payment domain.
+  return `${window.location.origin}${publicFileUrl(id)}`;
 }
 
 export async function canAccessFlowPay(userId: string | undefined | null) {

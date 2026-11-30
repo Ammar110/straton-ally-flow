@@ -1,4 +1,4 @@
-const CACHE_NAME = 'straton-ally-flow-v2';
+const CACHE_NAME = 'straton-ally-flow-v3';
 const urlsToCache = ['/', '/index.html', '/placeholder.svg', '/manifest.json', '/favicon.png', '/logo.png'];
 
 self.addEventListener('install', (event) => {
@@ -11,6 +11,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  // API responses (file downloads included) must never be cached or replace the app shell.
+  if (url.pathname.startsWith('/api/')) return;
 
   if (event.request.mode === 'navigate') {
     event.respondWith(

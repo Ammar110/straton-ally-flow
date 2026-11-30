@@ -19,8 +19,8 @@ function user(accessRole: AccessRole, extra: Partial<AuthUser> = {}): AuthUser {
   };
 }
 
-const everyone: Permission[] = ['chat.use', 'projects.use', 'attendance.self', 'notifications.view'];
-const leadsOnly: Permission[] = ['projects.create', 'attendance.team', 'people.view', 'salaries.view'];
+const everyone: Permission[] = ['chat.use', 'projects.use', 'drive.use', 'attendance.self', 'notifications.view'];
+const leadsOnly: Permission[] = ['projects.create', 'drive.create', 'attendance.team', 'people.view', 'salaries.view'];
 const adminOnly: Permission[] = ['people.manage', 'departments.manage', 'permissions.manage', 'logs.view', 'settings.manage'];
 
 describe('can()', () => {

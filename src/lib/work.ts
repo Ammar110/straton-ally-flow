@@ -1,3 +1,4 @@
+import { attachmentId, attachmentPath, getAttachmentLink, uploadAttachment } from '@/features/drive/attachments';
 import { supabase } from '@/integrations/supabase/client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type {
@@ -259,14 +260,8 @@ export async function fetchTaskAttachments(taskId: string): Promise<WorkTaskAtta
 }
 
 export async function uploadTaskAttachment(taskId: string, userId: string, file: File): Promise<WorkTaskAttachment> {
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const path = `${taskId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
   const type = file.type || 'application/octet-stream';
-
-  const { error: uploadError } = await workDb.storage
-    .from('work-task-attachments')
-    .upload(path, file, { contentType: type });
-  if (uploadError) throw uploadError;
+  const path = attachmentPath(taskId, await uploadAttachment(file, { kind: 'work_task', scopeId: taskId }));
 
   const { data, error } = await workDb
     .from('work_task_attachments')
@@ -346,12 +341,7 @@ export async function sendChatMessage(message: Partial<WorkChatMessage>): Promis
 }
 
 export async function uploadChatAttachment(roomId: string, file: File): Promise<WorkChatAttachment> {
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const path = `${roomId}/${Date.now()}-${crypto.randomUUID()}-${safeName}`;
-  const { error } = await workDb.storage
-    .from('work-chat-attachments')
-    .upload(path, file, { contentType: file.type || 'application/octet-stream' });
-  if (error) throw error;
+  const path = attachmentPath(roomId, await uploadAttachment(file, { kind: 'work_chat', scopeId: roomId }));
 
   return {
     name: file.name,
@@ -473,46 +463,32 @@ async function fetchEmployeesByUserId(userIds: string[]) {
   return employees;
 }
 
-async function hydrateChatAttachments(attachments: WorkChatAttachment[]) {
-  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+/** View and download links, wherever the file is stored. Missing files just have no link. */
+async function attachmentUrls(bucket: string, path: string, name: string) {
+  const id = attachmentId(path);
+  if (id) {
+    const link = await getAttachmentLink(id).catch(() => null);
+    return { url: link?.url ?? null, download_url: link?.download ?? null };
+  }
+  const [{ data }, { data: downloadData }] = await Promise.all([
+    workDb.storage.from(bucket).createSignedUrl(path, 60 * 60),
+    workDb.storage.from(bucket).createSignedUrl(path, 60 * 60, { download: name }),
+  ]);
+  return { url: data?.signedUrl ?? null, download_url: downloadData?.signedUrl ?? data?.signedUrl ?? null };
+}
 
-  return Promise.all(attachments.map(async (attachment) => {
-    if (!attachment.path) return attachment;
-    const [{ data }, { data: downloadData }] = await Promise.all([
-      workDb.storage
-      .from('work-chat-attachments')
-        .createSignedUrl(attachment.path, 60 * 60),
-      workDb.storage
-        .from('work-chat-attachments')
-        .createSignedUrl(attachment.path, 60 * 60, { download: attachment.name }),
-    ]);
-    return {
-      ...attachment,
-      url: data?.signedUrl ?? null,
-      download_url: downloadData?.signedUrl ?? data?.signedUrl ?? null,
-    };
-  }));
+async function hydrateChatAttachments(attachments: WorkChatAttachment[]) {
+  if (!Array.isArray(attachments)) return [];
+  return Promise.all(
+    attachments.map(async (a) => (a.path ? { ...a, ...(await attachmentUrls('work-chat-attachments', a.path, a.name)) } : a)),
+  );
 }
 
 async function hydrateTaskAttachments(attachments: WorkTaskAttachment[]) {
-  if (!Array.isArray(attachments) || attachments.length === 0) return [];
-
-  return Promise.all(attachments.map(async (attachment) => {
-    if (!attachment.path) return attachment;
-    const [{ data }, { data: downloadData }] = await Promise.all([
-      workDb.storage
-        .from('work-task-attachments')
-        .createSignedUrl(attachment.path, 60 * 60),
-      workDb.storage
-        .from('work-task-attachments')
-        .createSignedUrl(attachment.path, 60 * 60, { download: attachment.name }),
-    ]);
-    return {
-      ...attachment,
-      url: data?.signedUrl ?? null,
-      download_url: downloadData?.signedUrl ?? data?.signedUrl ?? null,
-    };
-  }));
+  if (!Array.isArray(attachments)) return [];
+  return Promise.all(
+    attachments.map(async (a) => (a.path ? { ...a, ...(await attachmentUrls('work-task-attachments', a.path, a.name)) } : a)),
+  );
 }
 
 function countBy<T extends Record<string, unknown>>(rows: T[], key: keyof T) {

@@ -8,6 +8,8 @@ export type Permission =
   | 'chat.use'
   | 'projects.use'
   | 'projects.create'
+  | 'drive.use'
+  | 'drive.create'
   | 'attendance.self'
   | 'attendance.team'
   | 'people.view'
@@ -25,13 +27,16 @@ const ROLE_PERMISSIONS: Record<AccessRole, ReadonlySet<Permission>> = {
   member: new Set<Permission>([
     'chat.use',
     'projects.use',
+    'drive.use',
     'attendance.self',
     'notifications.view',
   ]),
   manager: new Set<Permission>([
     'chat.use',
     'projects.use',
+    'drive.use',
     'projects.create',
+    'drive.create',
     'attendance.self',
     'attendance.team',
     'people.view',
@@ -41,7 +46,9 @@ const ROLE_PERMISSIONS: Record<AccessRole, ReadonlySet<Permission>> = {
   admin: new Set<Permission>([
     'chat.use',
     'projects.use',
+    'drive.use',
     'projects.create',
+    'drive.create',
     'attendance.self',
     'attendance.team',
     'people.view',

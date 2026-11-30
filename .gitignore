@@ -49,3 +49,9 @@ graphify-out/
 
 # Local database backups (contain personal data)
 .backups/
+
+# Shared drive: login and import files (secrets and personal data)
+.env.drive*
+*.session
+telegram_drive.db*
+users.csv

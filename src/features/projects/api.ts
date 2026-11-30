@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { attachmentId, cleanFileName, uploadAttachments, useAttachmentLink, type AttachmentLink } from '@/features/drive/attachments';
 import type {
   Label,
   MyTask,
@@ -28,7 +29,6 @@ export const projectKeys = {
   project: (id: string) => ['projects', 'project', id] as const,
   tasks: (id: string) => ['projects', 'tasks', id] as const,
   task: (id: string) => ['projects', 'task', id] as const,
-  file: (path: string) => ['projects', 'file', path] as const,
 };
 
 function unwrap<T>(result: { data: T | null; error: { message: string } | null }): T {
@@ -119,17 +119,14 @@ export function useTaskDetail(taskId: string | undefined) {
   });
 }
 
-export function useSignedProjectFile(path: string) {
-  return useQuery({
-    queryKey: projectKeys.file(path),
-    staleTime: 50 * 60_000,
-    queryFn: async () => {
-      const { data, error } = await supabase.storage.from('project-files').createSignedUrl(path, 3600);
-      if (error) throw error;
-      return data.signedUrl;
-    },
-  });
+/** Links for files that were uploaded before attachments moved to the drive's storage. */
+async function legacyFileLink(path: string): Promise<AttachmentLink> {
+  const { data, error } = await supabase.storage.from('project-files').createSignedUrl(path, 3600);
+  if (error) throw error;
+  return { url: data.signedUrl, download: data.signedUrl, type: null };
 }
+
+export const useProjectFileLink = (path: string) => useAttachmentLink(path, legacyFileLink);
 
 // ------------------------------------------------------------------ cache helpers
 
@@ -392,29 +389,28 @@ export function useAttachmentMutations(task: Pick<Task, 'id' | 'project_id'>) {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: projectKeys.task(task.id) });
   const upload = useMutation({
     mutationFn: async (files: File[]) => {
-      for (const file of files) {
-        const path = `${task.project_id}/${task.id}/${crypto.randomUUID()}/${file.name}`;
-        const { error } = await supabase.storage.from('project-files').upload(path, file, { contentType: file.type || undefined });
-        if (error) throw error;
-        unwrap(
-          await db.from('task_attachments').insert({
+      const uploaded = await uploadAttachments(files, { kind: 'task', scopeId: task.project_id });
+      unwrap(
+        await db.from('task_attachments').insert(
+          uploaded.map(({ file, path }) => ({
             task_id: task.id,
             project_id: task.project_id,
             uploader_id: user!.id,
             storage_path: path,
-            file_name: file.name,
+            file_name: cleanFileName(file.name),
             mime_type: file.type || null,
             size_bytes: file.size,
-          }),
-        );
-      }
+          })),
+        ),
+      );
     },
     onSuccess: refresh,
   });
   const remove = useMutation({
     mutationFn: async (attachment: TaskAttachment) => {
       unwrap(await db.from('task_attachments').delete().eq('id', attachment.id));
-      await supabase.storage.from('project-files').remove([attachment.storage_path]);
+      // Files in the drive's storage are removed by the server once nothing uses them.
+      if (!attachmentId(attachment.storage_path)) await supabase.storage.from('project-files').remove([attachment.storage_path]);
     },
     onSuccess: refresh,
   });
