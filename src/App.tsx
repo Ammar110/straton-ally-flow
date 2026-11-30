@@ -23,12 +23,17 @@ const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const PublicInvoicePay = lazy(() => import("./pages/flowpay/PublicInvoicePay"));
+const SharePage = lazy(() => import("./features/drive/SharePage"));
 
 // Workspace (new modules)
 const ChatPage = lazy(() => import("./features/chat/ChatPage"));
 const ProjectsHome = lazy(() => import("./features/projects/ProjectsHome"));
 const MyTasksPage = lazy(() => import("./features/projects/MyTasksPage"));
 const ProjectPage = lazy(() => import("./features/projects/ProjectPage"));
+const DriveHome = lazy(() => import("./features/drive/DriveHome"));
+const DrivePage = lazy(() => import("./features/drive/DrivePage"));
+const DriveTrashPage = lazy(() => import("./features/drive/TrashPage"));
+const DriveNotesPage = lazy(() => import("./features/drive/NotesPage"));
 
 // Admin / manager
 const HomePage = lazy(() => import("./features/home/HomePage"));
@@ -125,6 +130,7 @@ const App = () => (
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/" element={<Navigate to="/login" replace />} />
                 <Route path="/pay/:invoiceId" element={<PublicInvoicePay />} />
+                <Route path="/share/:token" element={<SharePage />} />
 
                 {/* Signed-in workspace: one shell for every role */}
                 <Route
@@ -138,6 +144,11 @@ const App = () => (
                   <Route path="/projects" element={<ProtectedRoute require="projects.use"><ProjectsHome /></ProtectedRoute>} />
                   <Route path="/projects/my-tasks" element={<ProtectedRoute require="projects.use"><MyTasksPage /></ProtectedRoute>} />
                   <Route path="/projects/:projectId" element={<ProtectedRoute require="projects.use"><ProjectPage /></ProtectedRoute>} />
+                  <Route path="/drive" element={<ProtectedRoute require="drive.use"><DriveHome /></ProtectedRoute>} />
+                  <Route path="/drive/:driveId" element={<ProtectedRoute require="drive.use"><DrivePage /></ProtectedRoute>} />
+                  <Route path="/drive/:driveId/folder/:folderId" element={<ProtectedRoute require="drive.use"><DrivePage /></ProtectedRoute>} />
+                  <Route path="/drive/:driveId/trash" element={<ProtectedRoute require="drive.use"><DriveTrashPage /></ProtectedRoute>} />
+                  <Route path="/drive/:driveId/notes" element={<ProtectedRoute require="drive.use"><DriveNotesPage /></ProtectedRoute>} />
 
                   <Route element={<LegacyPageFrame />}>
                     {/* Admins and managers */}

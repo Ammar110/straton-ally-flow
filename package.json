@@ -11,13 +11,18 @@
     "preview": "vite preview",
     "start": "node server.js",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "drive:login": "node scripts/drive-login.mjs",
+    "drive:check": "node scripts/drive-check.mjs",
+    "drive:import": "node scripts/drive-import.mjs",
+    "drive:move-storage": "node scripts/drive-move-storage.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@hookform/resolvers": "^3.10.0",
+    "@mtcute/node": "^0.32.8",
     "@radix-ui/react-accordion": "^1.2.11",
     "@radix-ui/react-alert-dialog": "^1.1.14",
     "@radix-ui/react-aspect-ratio": "^1.1.7",

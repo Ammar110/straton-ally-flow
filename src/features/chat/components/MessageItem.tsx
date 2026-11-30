@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { Link } from 'react-router-dom';
 import { useCreateTask } from '@/features/projects/api';
-import { useDeleteMessage, useEditMessage, useSignedFileUrl, useToggleReaction } from '../api';
+import { useDeleteMessage, useEditMessage, useFileLink, useToggleReaction } from '../api';
 import { formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '../format';
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
@@ -269,13 +269,16 @@ const ActionButton = forwardRef<HTMLButtonElement, { label: string } & Component
 ActionButton.displayName = 'ActionButton';
 
 function AttachmentView({ file }: { file: Attachment }) {
-  const { data: url } = useSignedFileUrl(file.storage_path);
-  const isImage = file.mime_type?.startsWith('image/');
-  if (isImage) {
+  const { data: link, isSuccess, isError } = useFileLink(file.storage_path);
+  const [broken, setBroken] = useState(false);
+  const url = link?.url;
+  const unavailable = isError || (isSuccess && !link);
+  const isImage = file.mime_type?.startsWith('image/') && file.mime_type !== 'image/svg+xml';
+  if (isImage && !broken && !unavailable) {
     return (
       <a href={url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded-md border border-border bg-muted">
         {url ? (
-          <img src={url} alt={file.file_name} loading="lazy" className="max-h-64 max-w-[360px] object-contain" />
+          <img src={url} alt={file.file_name} loading="lazy" onError={() => setBroken(true)} className="max-h-64 max-w-[360px] object-contain" />
         ) : (
           <div className="h-32 w-48 animate-pulse" />
         )}
@@ -284,7 +287,7 @@ function AttachmentView({ file }: { file: Attachment }) {
   }
   return (
     <a
-      href={url}
+      href={link?.download}
       target="_blank"
       rel="noreferrer noopener"
       download={file.file_name}
@@ -295,7 +298,7 @@ function AttachmentView({ file }: { file: Attachment }) {
       </span>
       <span className="min-w-0">
         <span className="block truncate text-[13px] font-medium">{file.file_name}</span>
-        <span className="block text-[11px] text-muted-foreground">{formatBytes(file.size_bytes)}</span>
+        <span className="block text-[11px] text-muted-foreground">{unavailable ? 'Not available right now' : formatBytes(file.size_bytes)}</span>
       </span>
     </a>
   );

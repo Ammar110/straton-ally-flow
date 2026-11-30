@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { supabase } from '@/integrations/supabase/client';
+import { publicFileUrl, uploadAttachment } from '@/features/drive/attachments';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
@@ -327,17 +328,7 @@ export default function EmployeeSettings() {
       if (authError) throw authError;
       if (!authUser) throw new Error('Not signed in');
 
-      const fileName = `${Date.now()}.jpg`;
-      const objectPath = `${authUser.id}/${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('avatars')
-        .upload(objectPath, file, { upsert: true, contentType: file.type });
-
-      if (uploadError) throw uploadError;
-
-      const { data: publicUrlData } = supabase.storage.from('avatars').getPublicUrl(objectPath);
-      const nextUrl = publicUrlData.publicUrl;
+      const nextUrl = publicFileUrl(await uploadAttachment(file, { kind: 'avatar', scopeId: authUser.id }));
 
       const { error: profileError } = await supabase
         .from('profiles')
