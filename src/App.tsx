@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ComponentType } from "react";
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
@@ -16,6 +16,15 @@ import { PageSkeleton } from "@/components/shell/PageSkeleton";
 // Route-level code splitting: each page loads only when visited.
 const page = <T extends Record<string, unknown>>(loader: () => Promise<T>, name: keyof T) =>
   lazy(async () => ({ default: (await loader())[name] as ComponentType }));
+const ChatSocketProvider = page(() => import('@/features/chat/useChatSocket'), 'ChatSocketProvider');
+
+function WorkspaceShell() {
+  const { pathname } = useLocation();
+  if (pathname === '/chat' || pathname.startsWith('/chat/')) {
+    return <Suspense fallback={<PageSkeleton />}><ChatSocketProvider><AppShell /></ChatSocketProvider></Suspense>;
+  }
+  return <AppShell />;
+}
 
 // Public
 const Login = lazy(() => import("./pages/Login"));
@@ -130,7 +139,7 @@ const App = () => (
                 <Route
                   element={
                     <ProtectedRoute>
-                      <AppShell />
+                      <WorkspaceShell />
                     </ProtectedRoute>
                   }
                 >
