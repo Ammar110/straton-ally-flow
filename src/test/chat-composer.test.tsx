@@ -23,4 +23,18 @@ describe('chat composer', () => {
     });
     expect(onSubmit).toHaveBeenCalledWith({ body: 'Hello **team**', mentions: [], files: [] });
   });
+
+  it('starts and clears typing while composing a message', async () => {
+    const onTypingChange = vi.fn();
+    render(<Composer people={[]} placeholder="Message Ali Abbas" onSubmit={vi.fn().mockResolvedValue(undefined)} onTypingChange={onTypingChange} channelId="channel-id" autoFocus={false} />);
+    const input = screen.getByRole('textbox', { name: 'Message Ali Abbas' });
+
+    fireEvent.change(input, { target: { value: 'Hello' } });
+    expect(onTypingChange).toHaveBeenLastCalledWith(true);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+    expect(onTypingChange).toHaveBeenLastCalledWith(false);
+  });
 });
