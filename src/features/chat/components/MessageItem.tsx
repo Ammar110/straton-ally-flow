@@ -1,5 +1,5 @@
 import { forwardRef, memo, useState, type ComponentProps } from 'react';
-import { Check, FileText, Link2, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2 } from 'lucide-react';
+import { Check, FileText, Link2, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2, UserRoundPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -48,6 +48,7 @@ export const MessageItem = memo(function MessageItem({
   const mine = message.user_id === user?.id;
   const isAdmin = user?.accessRole === 'admin';
   const deleted = Boolean(message.deleted_at);
+  const isFlowJoin = message.author_kind === 'system' && message.metadata?.event === 'user_joined_flow';
 
   const reactionGroups = groupReactions(message.reactions, user?.id);
 
@@ -62,6 +63,25 @@ export const MessageItem = memo(function MessageItem({
     await navigator.clipboard.writeText(url);
     toast.success('Link copied');
   };
+
+  if (isFlowJoin) {
+    const savedName = message.metadata.subject_name;
+    const name = author?.full_name ?? (typeof savedName === 'string' ? savedName : 'A teammate');
+    return (
+      <div id={`m-${message.id}`} role="note" className="mx-4 my-2 flex items-center gap-3 rounded-lg border border-primary/15 bg-primary/[0.04] px-3 py-2.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <UserRoundPlus className="h-[18px] w-[18px]" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] text-foreground"><span className="font-semibold">{name}</span> joined Flow</p>
+          <p className="text-[11px] text-muted-foreground">You can message each other here.</p>
+        </div>
+        <time className="shrink-0 self-start text-[11px] text-muted-foreground" dateTime={message.created_at}>
+          {timeLabel(message.created_at)}
+        </time>
+      </div>
+    );
+  }
 
   return (
     <div
