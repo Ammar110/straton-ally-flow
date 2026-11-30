@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Link2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, Users } from 'lucide-react';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -33,6 +33,9 @@ import { PersonAvatar } from './components/PersonAvatar';
 import { ThreadPane } from './components/ThreadPane';
 import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
+import { useHuddleStatus, type HuddleTarget } from './huddle-api';
+
+const HuddleSession = lazy(() => import('./Huddle').then((module) => ({ default: module.HuddleSession })));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -40,6 +43,7 @@ const db = supabase as any;
 export default function ChatPage() {
   useChatRealtime();
   const { channelId } = useParams();
+  const [huddle, setHuddle] = useState<HuddleTarget | null>(null);
   const { data: channels, isLoading } = useMyChannels();
   const joiningDefaults = useEnsureDefaultChannels(channels);
 
@@ -61,7 +65,8 @@ export default function ChatPage() {
   return (
     <>
       <ChatDialogsHost />
-      <ChannelView key={channelId} channelId={channelId} />
+      <ChannelView key={channelId} channelId={channelId} onStartHuddle={setHuddle} />
+      {huddle ? <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center gap-2 bg-background/90 text-sm text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin text-primary" />Opening huddle…</div>}><HuddleSession key={huddle.channelId} target={huddle} onLeave={() => setHuddle(null)} /></Suspense> : null}
     </>
   );
 }
@@ -95,7 +100,7 @@ function useEnsureDefaultChannels(channels: ChannelSummary[] | undefined) {
   return state === 'running';
 }
 
-function ChannelView({ channelId }: { channelId: string }) {
+function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartHuddle: (target: HuddleTarget) => void }) {
   const { user } = useAuth();
   const socket = useChatSocket();
   const activities = useChatActivities();
@@ -121,6 +126,7 @@ function ChannelView({ channelId }: { channelId: string }) {
 
   const meta = summary ?? channelQuery.data;
   const isMember = Boolean(summary);
+  const huddleStatus = useHuddleStatus(channelId, isMember);
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && (meta?.posting_policy !== 'managers' || isPrivileged);
   const isOwner = summary?.role === 'owner' || user?.accessRole === 'admin';
@@ -233,6 +239,13 @@ function ChannelView({ channelId }: { channelId: string }) {
           ) : null}
 
           <div className="ml-auto flex items-center gap-0.5">
+            {isMember ? (
+              <button type="button" onClick={() => onStartHuddle({ channelId, title })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition', huddleStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'bg-muted text-foreground hover:bg-muted/70')} aria-label={huddleStatus.data?.active ? `Join huddle, ${huddleStatus.data.participants} people inside` : 'Start huddle'}>
+                <Headphones className="h-4 w-4" />
+                <span className="hidden sm:inline">{huddleStatus.data?.active ? 'Join huddle' : 'Huddle'}</span>
+                {huddleStatus.data?.active ? <span className="rounded-md bg-emerald-500/15 px-1.5 tabular-nums">{huddleStatus.data.participants}</span> : null}
+              </button>
+            ) : null}
             {!isDm ? (
               <Popover>
                 <PopoverTrigger asChild>

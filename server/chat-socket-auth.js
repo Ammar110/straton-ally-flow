@@ -19,7 +19,7 @@ export function createChatSocketAccess(supabaseUrl, publishableKey) {
         ...options,
         global: { headers: { Authorization: `Bearer ${token}` } },
       });
-      return { userId: data.user.id, expiresAt, db };
+      return { userId: data.user.id, name: data.user.user_metadata?.full_name || data.user.email?.split('@')[0], expiresAt, db };
     },
 
     async authorize(actor, channelId, parentId) {

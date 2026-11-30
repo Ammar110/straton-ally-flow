@@ -2,6 +2,20 @@
 
 ## Realtime chat
 
+### Huddles
+
+Conversation members can start or join an eight-person LiveKit huddle from the chat header. Huddles offer microphone, optional camera, screen sharing, and a chat panel that writes to the existing conversation. The Node server checks Supabase membership before issuing a room-scoped access token; LiveKit Cloud carries media, so audio and video do not pass through the Node host. The header checks active room count every 15 seconds while a conversation is open. The meeting UI loads only when someone opens a huddle.
+
+Add these **server runtime** variables to local `.env.local` and the production Node/Docker host:
+
+```text
+LIVEKIT_URL=wss://stratonally-flow-srmg4k6l.livekit.cloud
+LIVEKIT_API_KEY=<your LiveKit API key>
+LIVEKIT_API_SECRET=<your LiveKit API secret>
+```
+
+Keep the key and secret out of frontend build variables and source control. The existing `VITE_SOCKET_URL` and `SOCKET_ALLOWED_ORIGINS` settings also apply to the huddle API when the frontend and Node server use different origins. Huddles return a clear unavailable response if the server credentials are missing. Recording is not enabled yet; it needs an approved storage destination and LiveKit Egress configuration before a recording control can save a usable file. Watch the LiveKit Cloud usage dashboard when using the free tier.
+
 Channel headers include Messages, Files & links, and member-managed resource tabs. Members can add a canvas, saved link, folder, list, or workflow, rearrange or hide tabs, and start with a project, bug intake, or meeting template. Canvases use the same safe Markdown renderer as messages. Lists track status, priority, assignee, and due date. Workflows can be run manually or when a message contains a keyword; they can post a channel message or add a list item. Resources and foldered files follow channel read and membership permissions. Apply `supabase/migrations/20261130000002_chat_channel_tabs.sql` before deploying the frontend change.
 
 The existing Node server hosts Socket.IO alongside the API. Messages and chat permissions remain in Supabase; Socket.IO carries typing, voice recording, video recording, and immediate saved-message notifications. The chat sidebar watches joined channels, so it shows activity beside the conversation name even while another channel is open. Activity clears when a person stops or a connection closes.

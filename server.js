@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { attachChatSocket } from './server/chat-socket.js';
 import { createChatSocketAccess } from './server/chat-socket-auth.js';
 import { fetchLinkPreview, normalizePreviewUrl } from './server/link-preview.js';
+import { createHuddleService } from './server/chat-huddle.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const distDir = join(__dirname, 'dist');
@@ -132,7 +133,7 @@ app.post('/api/create-payment-intent', async (req, res) => {
   }
 });
 
-function allowPreviewOrigin(req, res) {
+function allowChatApiOrigin(req, res) {
   const origin = req.get('origin');
   if (!origin) return true;
   let sameHost = false;
@@ -141,17 +142,17 @@ function allowPreviewOrigin(req, res) {
   res.set('Access-Control-Allow-Origin', origin);
   res.set('Vary', 'Origin');
   res.set('Access-Control-Allow-Headers', 'Authorization');
-  res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   return true;
 }
 
 app.options('/api/chat/link-preview', (req, res) => {
-  if (!allowPreviewOrigin(req, res)) return res.sendStatus(403);
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
   return res.sendStatus(204);
 });
 
 app.get('/api/chat/link-preview', async (req, res) => {
-  if (!allowPreviewOrigin(req, res)) return res.sendStatus(403);
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
   if (!chatAccess) return res.status(503).json({ error: 'Chat preview service unavailable' });
   const token = /^Bearer (.+)$/i.exec(req.get('authorization') ?? '')?.[1];
   if (!token || !await chatAccess.authenticate(token)) return res.sendStatus(401);
@@ -166,6 +167,25 @@ app.get('/api/chat/link-preview', async (req, res) => {
     }
     return res.status(502).json({ error: 'Preview unavailable' });
   }
+});
+
+const huddles = createHuddleService({
+  url: process.env.LIVEKIT_URL,
+  apiKey: process.env.LIVEKIT_API_KEY,
+  apiSecret: process.env.LIVEKIT_API_SECRET,
+  chatAccess,
+});
+app.options('/api/chat/huddle/:channelId', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return res.sendStatus(204);
+});
+app.get('/api/chat/huddle/:channelId', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return huddles.status(req, res);
+});
+app.post('/api/chat/huddle/:channelId', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return huddles.join(req, res);
 });
 
 // API: Stripe Webhook
