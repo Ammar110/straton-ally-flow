@@ -13,6 +13,8 @@ import { formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '..
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
+import { extractPreviewUrls } from '../link-preview';
+import { LinkPreviewCard } from './LinkPreviewCard';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -33,7 +35,7 @@ export const MessageItem = memo(function MessageItem({
   onOpenThread,
   highlighted,
 }: MessageItemProps) {
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const editMessage = useEditMessage();
@@ -120,6 +122,8 @@ export const MessageItem = memo(function MessageItem({
             {message.edited_at ? <span className="ml-1 text-[11px] text-muted-foreground">(edited)</span> : null}
           </div>
         )}
+
+        {!deleted ? extractPreviewUrls(message.body).map((url) => <LinkPreviewCard key={url} url={url} token={session?.access_token} />) : null}
 
         {isAssistant && !deleted ? <ProposedTasks message={message} canCreate={message.metadata?.requested_by === user?.id} /> : null}
 

@@ -13,6 +13,7 @@ import {
   Link2,
   MessageCircle,
   MoreHorizontal,
+  Pencil,
   Plus,
   Settings2,
   Sparkles,
@@ -20,6 +21,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -65,6 +67,7 @@ import {
   type WorkflowTrigger,
 } from "../channel-resources";
 import type { DirectoryPerson } from "../types";
+import { LinkPreviewCard } from "./LinkPreviewCard";
 
 const icons = {
   canvas: FileText,
@@ -79,6 +82,13 @@ const kindNames = {
   folder: "Folder",
   list: "List",
   workflow: "Workflow",
+};
+const kindDescriptions = {
+  canvas: "Shared notes and plans",
+  link: "Keep a useful website close",
+  folder: "Organize links and files",
+  list: "Track work with your team",
+  workflow: "Automate a channel action",
 };
 type View = "messages" | "files" | string;
 
@@ -133,40 +143,40 @@ export function ChannelResourceBar({
   return (
     <>
       <div
-        className="flex h-11 shrink-0 items-stretch gap-1 overflow-x-auto border-b border-border px-4"
-        role="tablist"
-        aria-label="Conversation tabs"
+        className="flex h-12 shrink-0 items-stretch gap-2 border-b border-border bg-card/70 pl-3 pr-4 sm:pl-4"
       >
-        <TabButton
-          selected={active === "messages"}
-          onClick={() => onActiveChange("messages")}
-          icon={MessageCircle}
-        >
-          Messages
-        </TabButton>
-        <TabButton
-          selected={active === "files"}
-          onClick={() => onActiveChange("files")}
-          icon={Folder}
-        >
-          Files & links
-        </TabButton>
-        {visible.map((tab) => (
+        <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto" role="tablist" aria-label="Conversation tabs">
           <TabButton
-            key={tab.id}
-            selected={active === tab.id}
-            onClick={() => onActiveChange(tab.id)}
-            icon={icons[tab.kind]}
+            selected={active === "messages"}
+            onClick={() => onActiveChange("messages")}
+            icon={MessageCircle}
           >
-            {tab.title}
+            Messages
           </TabButton>
-        ))}
+          <TabButton
+            selected={active === "files"}
+            onClick={() => onActiveChange("files")}
+            icon={Folder}
+          >
+            Files & links
+          </TabButton>
+          {visible.map((tab) => (
+            <TabButton
+              key={tab.id}
+              selected={active === tab.id}
+              onClick={() => onActiveChange(tab.id)}
+              icon={icons[tab.kind]}
+            >
+              {tab.title}
+            </TabButton>
+          ))}
+        </div>
         {canEdit ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="my-1.5 flex shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="my-2 flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Add tab"
               >
                 <Plus className="h-4 w-4" />
@@ -174,35 +184,35 @@ export function ChannelResourceBar({
                 <ChevronDown className="h-3 w-3" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuContent align="end" className="w-64 p-1.5">
               {(["canvas", "link", "folder"] as const).map((kind) => (
-                <DropdownMenuItem key={kind} onSelect={() => setCreating(kind)}>
+                <DropdownMenuItem key={kind} aria-label={kindNames[kind]} className="gap-2.5 rounded-md px-2.5 py-2" onSelect={() => setCreating(kind)}>
                   {(() => {
                     const Icon = icons[kind];
-                    return <Icon className="mr-2 h-4 w-4" />;
+                    return <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><Icon className="h-4 w-4" /></span>;
                   })()}
-                  {kindNames[kind]}
+                  <span className="flex flex-col"><span className="text-[13px] font-medium">{kindNames[kind]}</span><span className="text-[11px] text-muted-foreground">{kindDescriptions[kind]}</span></span>
                 </DropdownMenuItem>
               ))}
-              <DropdownMenuItem onSelect={() => setCustomizing(true)}>
-                <Settings2 className="mr-2 h-4 w-4" />
-                Customize tabs
+              <DropdownMenuItem aria-label="Customize tabs" className="gap-2.5 rounded-md px-2.5 py-2" onSelect={() => setCustomizing(true)}>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><Settings2 className="h-4 w-4" /></span>
+                <span className="flex flex-col"><span className="text-[13px] font-medium">Customize tabs</span><span className="text-[11px] text-muted-foreground">Reorder or hide resources</span></span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                 More tools
               </p>
-              <DropdownMenuItem onSelect={() => setCreating("list")}>
-                <ClipboardList className="mr-2 h-4 w-4" />
-                List
+              <DropdownMenuItem aria-label="List" className="gap-2.5 rounded-md px-2.5 py-2" onSelect={() => setCreating("list")}>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><ClipboardList className="h-4 w-4" /></span>
+                <span className="flex flex-col"><span className="text-[13px] font-medium">List</span><span className="text-[11px] text-muted-foreground">{kindDescriptions.list}</span></span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setCreating("workflow")}>
-                <Workflow className="mr-2 h-4 w-4" />
-                Workflow
+              <DropdownMenuItem aria-label="Workflow" className="gap-2.5 rounded-md px-2.5 py-2" onSelect={() => setCreating("workflow")}>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><Workflow className="h-4 w-4" /></span>
+                <span className="flex flex-col"><span className="text-[13px] font-medium">Workflow</span><span className="text-[11px] text-muted-foreground">{kindDescriptions.workflow}</span></span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setCreating("template")}>
-                <Sparkles className="mr-2 h-4 w-4" />
-                Templates
+              <DropdownMenuItem aria-label="Templates" className="gap-2.5 rounded-md px-2.5 py-2" onSelect={() => setCreating("template")}>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><Sparkles className="h-4 w-4" /></span>
+                <span className="flex flex-col"><span className="text-[13px] font-medium">Templates</span><span className="text-[11px] text-muted-foreground">Start with a ready-made setup</span></span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -247,10 +257,10 @@ function TabButton({
       aria-selected={selected}
       onClick={onClick}
       className={cn(
-        "relative flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-[12px] font-medium transition-colors",
+        "relative my-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md px-3 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         selected
-          ? "text-foreground after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary"
-          : "text-muted-foreground hover:text-foreground",
+          ? "bg-primary/10 text-primary after:absolute after:inset-x-0 after:bottom-[-4px] after:h-0.5 after:rounded-full after:bg-primary"
+          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
       )}
     >
       <Icon className="h-3.5 w-3.5" />
@@ -284,10 +294,10 @@ export function ChannelResourceView({
       </div>
     );
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-gradient-to-b from-muted/20 to-background px-4 py-6 sm:px-8">
+    <div className="min-h-0 flex-1 overflow-y-auto bg-background px-4 py-6 sm:px-8">
       <div className="mx-auto max-w-5xl">
-        <div className="mb-7 flex items-start gap-3 border-b border-border pb-5">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-primary shadow-sm">
+        <div className="mb-6 flex items-start gap-3 border-b border-border pb-5">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-primary/15 bg-primary/10 text-primary">
             {(() => {
               const Icon = icons[tab.kind];
               return <Icon className="h-5 w-5" />;
@@ -297,7 +307,7 @@ export function ChannelResourceView({
             <p className="text-[11px] font-semibold uppercase tracking-[.16em] text-muted-foreground">
               {kindNames[tab.kind]}
             </p>
-            <h3 className="truncate text-xl font-semibold tracking-tight">
+            <h3 className="truncate text-[20px] font-semibold tracking-tight">
               {tab.title}
             </h3>
           </div>
@@ -707,7 +717,7 @@ function CustomizeTabsDialog({
   return (
     <>
       <Dialog
-        open={open}
+        open={open && !editing}
         onOpenChange={(value) => {
           if (!value) onClose();
         }}
@@ -896,7 +906,7 @@ function CanvasView({
     }
   };
   return (
-    <div className="rounded-xl border border-border bg-card p-5 shadow-sm sm:p-8">
+    <div className="rounded-xl border border-border bg-card p-5 sm:p-8">
       <div className="mb-5 flex items-center justify-between border-b border-border pb-4">
         <p className="text-xs text-muted-foreground">
           Shared channel document · Updated{" "}
@@ -953,8 +963,10 @@ function CanvasView({
           <RichText body={tab.content} byId={byId} />
         </div>
       ) : (
-        <div className="py-16 text-center text-sm text-muted-foreground">
-          This canvas is empty. Add notes, decisions, or a project plan.
+        <div className="flex flex-col items-center gap-3 py-16 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary"><FileText className="h-6 w-6" /></span>
+          <div><p className="text-sm font-semibold text-foreground">Start this canvas</p><p className="mt-1 text-xs text-muted-foreground">Keep notes, decisions, and plans close to the conversation.</p></div>
+          {canEdit ? <Button size="sm" onClick={() => setEditing(true)}><Pencil className="mr-1.5 h-3.5 w-3.5" />Start writing</Button> : null}
         </div>
       )}
     </div>
@@ -962,17 +974,20 @@ function CanvasView({
 }
 
 function LinkView({ tab }: { tab: ChannelTab }) {
+  const { session } = useAuth();
+  const url = tab.url && isWebUrl(tab.url) ? tab.url : null;
   return (
-    <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
+    <div className="rounded-xl border border-border bg-card p-6">
       <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         Saved link
       </p>
-      <p className="mb-5 break-all text-sm text-muted-foreground">{tab.url}</p>
-      <Button asChild>
-        <a href={tab.url ?? "#"} target="_blank" rel="noreferrer noopener">
+      <p className="mb-5 break-all text-sm text-muted-foreground">{url ?? "This link is unavailable."}</p>
+      {url ? <LinkPreviewCard url={url} token={session?.access_token} /> : null}
+      {url ? <Button asChild className="mt-5">
+        <a href={url} target="_blank" rel="noreferrer noopener">
           Open link <ExternalLink className="ml-2 h-4 w-4" />
         </a>
-      </Button>
+      </Button> : null}
     </div>
   );
 }
@@ -1330,23 +1345,16 @@ function FileCard({
   };
   channelId: string;
 }) {
-  const { data: url } = useSignedFileUrl(file.storage_path);
+  const { data: url, isError } = useSignedFileUrl(file.storage_path);
   return (
     <div className="flex items-center gap-3 rounded-lg border border-border bg-card p-3">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
         <FileText className="h-5 w-5" />
       </span>
       <div className="min-w-0 flex-1">
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="block truncate text-sm font-medium hover:text-primary hover:underline"
-        >
-          {file.file_name}
-        </a>
+        {url ? <a href={url} target="_blank" rel="noreferrer noopener" className="block truncate text-sm font-medium hover:text-primary hover:underline">{file.file_name}</a> : <span className="block truncate text-sm font-medium">{file.file_name}</span>}
         <span className="text-xs text-muted-foreground">
-          {formatBytes(file.size_bytes)}
+          {isError ? 'File unavailable' : url ? formatBytes(file.size_bytes) : 'Preparing download…'}
         </span>
       </div>
       <Link
@@ -1398,6 +1406,7 @@ function ListView({
         title: title.trim(),
       });
       setTitle("");
+      setFilter("all");
     } catch (error) {
       toast.error(errorText(error));
     }
@@ -1502,6 +1511,9 @@ function ListRow({
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(item.title);
   const [description, setDescription] = useState(item.description);
+  useEffect(() => {
+    if (!editing) { setTitle(item.title); setDescription(item.description); }
+  }, [editing, item.title, item.description]);
   const patch = (value: Partial<ChannelListItem>) =>
     update.mutate(
       { item, patch: value },

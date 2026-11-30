@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { formatLink, formatSelection } from '@/features/chat/composer-format';
-import { RichText } from '@/features/chat/format';
+import { namesToTokens, RichText, splitComposerMentions } from '@/features/chat/format';
 
 describe('chat formatting', () => {
   it('wraps the selected text and preserves the selection for another format', () => {
@@ -35,5 +35,17 @@ describe('chat formatting', () => {
     const html = renderToStaticMarkup(<RichText body={`**Hello <@${id}>**`} byId={new Map([[id, { user_id: id, full_name: 'Ali Abbas', email: 'ali@example.com', avatar_url: null, designation: null }]])} />);
     expect(html).toContain('@Ali Abbas');
     expect(html).toContain('<strong>');
+  });
+
+  it('resolves typed names and highlights them without tagging partial names or emails', () => {
+    const id = '12345678-1234-1234-1234-123456789abc';
+    const people = new Map([[id, { user_id: id, full_name: 'Ali Abbas', email: 'ali@example.com', avatar_url: null, designation: null }]]);
+    const text = 'Hi @ali abbas, email team@ali abbas.com or ask @Ali Abbasi';
+    const result = namesToTokens(text, people);
+    expect(result.body).toBe(`Hi <@${id}>, email team@ali abbas.com or ask @Ali Abbasi`);
+    expect(result.mentions).toEqual([id]);
+    expect(splitComposerMentions(text, people).filter((part) => part.mention).map((part) => part.text)).toEqual(['@ali abbas']);
+    const html = renderToStaticMarkup(<RichText body={result.body} byId={people} />);
+    expect(html).toContain(`data-chat-mention="${id}"`);
   });
 });

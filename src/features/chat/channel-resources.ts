@@ -312,6 +312,9 @@ export function useCreateChannelTab() {
         await db.from("channel_tabs").insert(input).select("*").single(),
       ),
     onSuccess: (tab) => {
+      client.setQueryData<ChannelTab[]>(keys.tabs(tab.channel_id), (current) =>
+        current ? [...current.filter((item) => item.id !== tab.id), tab].sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at)) : [tab],
+      );
       void client.invalidateQueries({ queryKey: keys.tabs(tab.channel_id) });
     },
   });
@@ -336,6 +339,9 @@ export function useUpdateChannelTab() {
           .single(),
       ),
     onSuccess: (tab) => {
+      client.setQueryData<ChannelTab[]>(keys.tabs(tab.channel_id), (current) =>
+        current?.map((item) => item.id === tab.id ? tab : item).sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at)),
+      );
       void client.invalidateQueries({ queryKey: keys.tabs(tab.channel_id) });
     },
   });
@@ -349,6 +355,7 @@ export function useDeleteChannelTab() {
       return tab;
     },
     onSuccess: (tab) => {
+      client.setQueryData<ChannelTab[]>(keys.tabs(tab.channel_id), (current) => current?.filter((item) => item.id !== tab.id && item.parent_id !== tab.id));
       void client.invalidateQueries({ queryKey: keys.tabs(tab.channel_id) });
     },
   });

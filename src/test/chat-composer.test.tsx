@@ -9,6 +9,16 @@ vi.mock('@/features/chat/api', () => ({
 }));
 
 describe('chat composer', () => {
+  it('highlights a typed person and sends a real mention', async () => {
+    const person = { user_id: '12345678-1234-1234-1234-123456789abc', full_name: 'Ali Abbas', email: 'ali@example.com', avatar_url: null, designation: null };
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(<Composer people={[person]} placeholder="Message team" onSubmit={onSubmit} autoFocus={false} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message team' }), { target: { value: 'Hi @Ali Abbas' } });
+    expect(container.querySelector('[aria-hidden="true"] span.bg-primary\\/15')).toHaveTextContent('@Ali Abbas');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ body: `Hi <@${person.user_id}>`, mentions: [person.user_id] }));
+  });
+
   it('formats selected text and sends its stored Markdown', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(<Composer people={[]} placeholder="Message Ali Abbas" initialText="Hello team" onSubmit={onSubmit} channelId="channel-id" autoFocus={false} />);

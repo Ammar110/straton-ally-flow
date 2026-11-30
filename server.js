@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { attachChatSocket } from './server/chat-socket.js';
 import { createChatSocketAccess } from './server/chat-socket-auth.js';
+import { fetchLinkPreview, normalizePreviewUrl } from './server/link-preview.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const distDir = join(__dirname, 'dist');
@@ -23,6 +24,9 @@ const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const supabase = createClient(supabaseUrl, supabaseKey);
+const socketKey = process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+const chatAccess = supabaseUrl && socketKey ? createChatSocketAccess(supabaseUrl, socketKey) : null;
+const allowedOrigins = (process.env.SOCKET_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
 
 const app = express();
 
@@ -128,6 +132,42 @@ app.post('/api/create-payment-intent', async (req, res) => {
   }
 });
 
+function allowPreviewOrigin(req, res) {
+  const origin = req.get('origin');
+  if (!origin) return true;
+  let sameHost = false;
+  try { sameHost = new URL(origin).host === req.get('host'); } catch { /* invalid origin */ }
+  if (!sameHost && !allowedOrigins.includes(origin)) return false;
+  res.set('Access-Control-Allow-Origin', origin);
+  res.set('Vary', 'Origin');
+  res.set('Access-Control-Allow-Headers', 'Authorization');
+  res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  return true;
+}
+
+app.options('/api/chat/link-preview', (req, res) => {
+  if (!allowPreviewOrigin(req, res)) return res.sendStatus(403);
+  return res.sendStatus(204);
+});
+
+app.get('/api/chat/link-preview', async (req, res) => {
+  if (!allowPreviewOrigin(req, res)) return res.sendStatus(403);
+  if (!chatAccess) return res.status(503).json({ error: 'Chat preview service unavailable' });
+  const token = /^Bearer (.+)$/i.exec(req.get('authorization') ?? '')?.[1];
+  if (!token || !await chatAccess.authenticate(token)) return res.sendStatus(401);
+  try {
+    const url = normalizePreviewUrl(req.query.url);
+    const preview = await fetchLinkPreview(url.toString());
+    res.set('Cache-Control', 'private, max-age=1800');
+    return res.json(preview);
+  } catch (error) {
+    if (error instanceof TypeError || /Invalid URL|Unsupported URL|Private host|Private address/.test(error.message)) {
+      return res.status(400).json({ error: 'Invalid or private link' });
+    }
+    return res.status(502).json({ error: 'Preview unavailable' });
+  }
+});
+
 // API: Stripe Webhook
 app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), async (req, res) => {
   const sig = req.headers['stripe-signature'];
@@ -207,11 +247,9 @@ app.use((req, res, next) => {
 });
 
 const httpServer = createServer(app);
-const socketKey = process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
-if (supabaseUrl && socketKey) {
-  const allowedOrigins = (process.env.SOCKET_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
+if (chatAccess) {
   attachChatSocket(httpServer, {
-    ...createChatSocketAccess(supabaseUrl, socketKey),
+    ...chatAccess,
     allowedOrigins,
   });
 } else {

@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "start": "node server.js",
-    "test": "vitest run && node --test server/chat-socket.test.js",
+    "test": "vitest run && node --test server/chat-socket.test.js server/link-preview.test.js",
     "test:watch": "vitest"
   },
   "dependencies": {
