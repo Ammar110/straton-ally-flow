@@ -32,6 +32,7 @@ import { MessageList } from './components/MessageList';
 import { PersonAvatar } from './components/PersonAvatar';
 import { ThreadPane } from './components/ThreadPane';
 import { TypingIndicator } from './components/TypingIndicator';
+import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -116,6 +117,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const leave = useLeaveChannel();
   const updateMembership = useUpdateMembership();
   const [addOpen, setAddOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState('messages');
 
   const meta = summary ?? channelQuery.data;
   const isMember = Boolean(summary);
@@ -173,6 +175,13 @@ function ChannelView({ channelId }: { channelId: string }) {
     [setSearchParams],
   );
   const closeThread = useCallback(() => setSearchParams((p) => (p.delete('thread'), p)), [setSearchParams]);
+  const selectTab = useCallback((tab: string) => {
+    setActiveTab(tab);
+    if (tab !== 'messages') closeThread();
+  }, [closeThread]);
+  useEffect(() => {
+    if (location.hash.startsWith('#m-') || threadId) setActiveTab('messages');
+  }, [location.hash, threadId]);
 
   if (!meta) {
     if (channelQuery.isLoading || !channels) return <div className="h-full" />;
@@ -316,6 +325,8 @@ function ChannelView({ channelId }: { channelId: string }) {
           </div>
         </div>
 
+        <ChannelResourceBar channelId={channelId} active={activeTab} onActiveChange={selectTab} canEdit={isMember} />
+
         {otherActivity.length > 0 ? (
           <div className="flex gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5" aria-label="Activity in other chats">
             {otherActivity.map(({ activity, channel }) => (
@@ -328,7 +339,7 @@ function ChannelView({ channelId }: { channelId: string }) {
           </div>
         ) : null}
 
-        <MessageList
+        {activeTab === 'messages' ? <><MessageList
           channelId={channelId}
           channelTitle={`${prefix}${title}`}
           intro={intro}
@@ -374,9 +385,10 @@ function ChannelView({ channelId }: { channelId: string }) {
             </p>
           )}
         </div>
+        </> : <ChannelResourceView channelId={channelId} active={activeTab} canEdit={isMember} byId={byId} members={memberIds} />}
       </section>
 
-      {threadId ? (
+      {activeTab === 'messages' && threadId ? (
         <ThreadPane
           socket={socket}
           parentId={threadId}

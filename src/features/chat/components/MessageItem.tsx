@@ -42,7 +42,7 @@ export const MessageItem = memo(function MessageItem({
 
   const author = message.user_id ? byId.get(message.user_id) : undefined;
   const isAssistant = message.author_kind === 'assistant';
-  const authorName = isAssistant ? 'Assistant' : author?.full_name ?? 'Former member';
+  const authorName = isAssistant ? 'Assistant' : message.author_kind === 'system' ? 'Workflow' : author?.full_name ?? 'Former member';
   const mine = message.user_id === user?.id;
   const isAdmin = user?.accessRole === 'admin';
   const deleted = Boolean(message.deleted_at);

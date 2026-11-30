@@ -2,6 +2,8 @@
 
 ## Realtime chat
 
+Channel headers include Messages, Files & links, and member-managed resource tabs. Members can add a canvas, saved link, folder, list, or workflow, rearrange or hide tabs, and start with a project, bug intake, or meeting template. Canvases use the same safe Markdown renderer as messages. Lists track status, priority, assignee, and due date. Workflows can be run manually or when a message contains a keyword; they can post a channel message or add a list item. Resources and foldered files follow channel read and membership permissions. Apply `supabase/migrations/20261130000002_chat_channel_tabs.sql` before deploying the frontend change.
+
 The existing Node server hosts Socket.IO alongside the API. Messages and chat permissions remain in Supabase; Socket.IO carries typing, voice recording, video recording, and immediate saved-message notifications. The chat sidebar watches joined channels, so it shows activity beside the conversation name even while another channel is open. Activity clears when a person stops or a connection closes.
 
 Video clips and other attachments over 6 MB use Supabase's chunked upload endpoint with progress. A live camera view appears while recording, and a playable preview appears before sending. Apply `supabase/migrations/20261130000001_chat_orphan_upload_cleanup.sql` along with the other migrations so failed sends can remove staged files.
