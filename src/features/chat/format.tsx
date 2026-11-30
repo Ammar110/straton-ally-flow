@@ -10,20 +10,43 @@ export function tokensToNames(body: string, byId: Map<string, DirectoryPerson>) 
   return body.replace(MENTION_TOKEN, (_m, id: string) => `@${byId.get(id)?.full_name ?? 'someone'}`);
 }
 
-/** Turn `@Full Name` back into `<@uuid>` for every person the composer picked. */
-export function namesToTokens(text: string, picked: Map<string, DirectoryPerson>) {
-  let body = text;
-  const mentions: string[] = [];
-  // longest names first so "@Ali Khan" wins over "@Ali"
-  const people = [...picked.values()].sort((a, b) => b.full_name.length - a.full_name.length);
-  for (const person of people) {
-    const needle = `@${person.full_name}`;
-    if (body.includes(needle)) {
-      body = body.split(needle).join(`<@${person.user_id}>`);
-      mentions.push(person.user_id);
-    }
+function mentionMatcher(people: Map<string, DirectoryPerson>) {
+  const names = [...people.values()]
+    .map((person) => person.full_name.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return names.length ? new RegExp(`(?<![\\p{L}\\p{N}_/@])@(${names.join('|')})(?![\\p{L}\\p{N}_])`, 'giu') : null;
+}
+
+/** Resolve typed or selected @names without matching email addresses or partial names. */
+export function namesToTokens(text: string, people: Map<string, DirectoryPerson>) {
+  const matcher = mentionMatcher(people);
+  if (!matcher) return { body: text, mentions: [] as string[] };
+  const byName = new Map([...people.values()].map((person) => [person.full_name.toLocaleLowerCase(), person]));
+  const mentions = new Set<string>();
+  const body = text.replace(matcher, (match, name: string) => {
+    const person = byName.get(name.toLocaleLowerCase());
+    if (!person) return match;
+    mentions.add(person.user_id);
+    return `<@${person.user_id}>`;
+  });
+  return { body, mentions: [...mentions] };
+}
+
+export function splitComposerMentions(text: string, people: Map<string, DirectoryPerson>) {
+  const matcher = mentionMatcher(people);
+  if (!matcher) return [{ text, mention: false }];
+  const parts: { text: string; mention: boolean }[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(matcher)) {
+    const start = match.index ?? 0;
+    if (start > cursor) parts.push({ text: text.slice(cursor, start), mention: false });
+    parts.push({ text: match[0], mention: true });
+    cursor = start + match[0].length;
   }
-  return { body, mentions };
+  if (cursor < text.length) parts.push({ text: text.slice(cursor), mention: false });
+  return parts;
 }
 
 export function channelLabel(channel: Pick<ChannelSummary, 'kind' | 'name' | 'dm_user_ids'>, byId: Map<string, DirectoryPerson>, meId?: string) {
@@ -84,10 +107,12 @@ function renderInline(text: string, byId: Map<string, DirectoryPerson>, meId: st
       out.push(
         <span
           key={key}
+          data-chat-mention={mention}
+          title={person?.full_name ?? 'Mentioned person'}
           className={
             mention === meId
-              ? 'rounded bg-amber-500/15 px-0.5 font-medium text-amber-700 dark:text-amber-300'
-              : 'rounded bg-primary/10 px-0.5 font-medium text-primary'
+              ? 'rounded-md border border-amber-500/30 bg-amber-500/20 px-1 py-0.5 font-semibold text-amber-800 dark:text-amber-200'
+              : 'rounded-md border border-primary/30 bg-primary/15 px-1 py-0.5 font-semibold text-primary'
           }
         >
           @{person?.full_name ?? 'someone'}

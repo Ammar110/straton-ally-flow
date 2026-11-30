@@ -17,7 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { format, addHours } from 'date-fns';
-import { formatBytes, namesToTokens, QUICK_EMOJI, tokensToNames } from '../format';
+import { formatBytes, namesToTokens, QUICK_EMOJI, splitComposerMentions, tokensToNames } from '../format';
 import { formatLink, formatSelection, type FormatAction, type FormatResult } from '../composer-format';
 import { useCancelScheduledMessage, useScheduleMessage, useScheduledMessages } from '../api';
 import type { DirectoryPerson } from '../types';
@@ -92,6 +92,7 @@ export function Composer({
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{ fileName: string; percent: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mentionOverlayRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectionRef = useRef({ start: 0, end: 0 });
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -137,6 +138,19 @@ export function Composer({
     const matches = people.filter((p) => p.full_name.toLowerCase().includes(q) || p.email.toLowerCase().startsWith(q)).slice(0, 6);
     return 'assistant'.startsWith(q) ? [ASSISTANT_PERSON, ...matches].slice(0, 6) : matches;
   }, [mentionQuery, people]);
+
+  const mentionPeople = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const person of people) {
+      const name = person.full_name.trim().toLocaleLowerCase();
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const candidates = new Map(people.filter((person) => counts.get(person.full_name.trim().toLocaleLowerCase()) === 1).map((person) => [person.user_id, person]));
+    for (const [id, person] of picked) candidates.set(id, person);
+    return candidates;
+  }, [people, picked]);
+  const mentionParts = useMemo(() => splitComposerMentions(text, mentionPeople), [text, mentionPeople]);
+  const showMentionOverlay = mentionParts.some((part) => part.mention);
 
   const updateMentionQuery = (value: string, caret: number) => {
     const match = value.slice(0, caret).match(MENTION_QUERY);
@@ -283,7 +297,7 @@ export function Composer({
       toast.error('Choose a time at least one minute from now');
       return;
     }
-    const { body, mentions } = namesToTokens(text.trim(), picked);
+    const { body, mentions } = namesToTokens(text.trim(), mentionPeople);
     try {
       await scheduleMessage.mutateAsync({ channelId, parentId, body, mentions, sendAt: date.toISOString() });
       onTypingChange?.(false);
@@ -308,7 +322,7 @@ export function Composer({
     const trimmed = text.trim();
     if ((!trimmed && files.length === 0) || sending || recording) return;
     onTypingChange?.(false);
-    const { body, mentions } = namesToTokens(trimmed, picked);
+    const { body, mentions } = namesToTokens(trimmed, mentionPeople);
     const pendingFiles = files;
     setSending(true);
     if (pendingFiles.length > 0) setUploadProgress({ fileName: pendingFiles[0].name, percent: 0 });
@@ -484,28 +498,44 @@ export function Composer({
         </div>
       ) : null}
 
-      <textarea
-        ref={textareaRef}
-        value={text}
-        rows={1}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(e) => {
-          setText(e.target.value);
-          updateMentionQuery(e.target.value, e.target.selectionStart);
-          onTypingChange?.(Boolean(e.target.value.trim()));
-        }}
-        onKeyDown={onKeyDown}
-        onPaste={onPaste}
-        onBlur={() => {
-          onTypingChange?.(false);
-          setTimeout(() => { if (document.activeElement !== textareaRef.current) setMentionQuery(null); }, 150);
-        }}
-        className={cn(
-          'block w-full resize-none bg-transparent px-3 text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground',
-          compact ? 'py-2' : 'py-2.5',
-        )}
-      />
+      <div className="relative">
+        {showMentionOverlay ? (
+          <div
+            ref={mentionOverlayRef}
+            aria-hidden="true"
+            className={cn('pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 text-[14px] leading-relaxed text-foreground', compact ? 'py-2' : 'py-2.5')}
+          >
+            {mentionParts.map((part, index) => part.mention
+              ? <span key={index} className="rounded bg-primary/15 text-primary [box-decoration-break:clone]">{part.text}</span>
+              : <span key={index}>{part.text}</span>)}
+            {'\u200b'}
+          </div>
+        ) : null}
+        <textarea
+          ref={textareaRef}
+          value={text}
+          rows={1}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          onChange={(e) => {
+            setText(e.target.value);
+            updateMentionQuery(e.target.value, e.target.selectionStart);
+            onTypingChange?.(Boolean(e.target.value.trim()));
+          }}
+          onKeyDown={onKeyDown}
+          onScroll={(event) => { if (mentionOverlayRef.current) mentionOverlayRef.current.scrollTop = event.currentTarget.scrollTop; }}
+          onPaste={onPaste}
+          onBlur={() => {
+            onTypingChange?.(false);
+            setTimeout(() => { if (document.activeElement !== textareaRef.current) setMentionQuery(null); }, 150);
+          }}
+          className={cn(
+            'relative block w-full resize-none bg-transparent px-3 text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground',
+            showMentionOverlay && 'text-transparent caret-foreground selection:bg-primary/25 selection:text-foreground',
+            compact ? 'py-2' : 'py-2.5',
+          )}
+        />
+      </div>
 
       {recording === 'video' && previewStream ? <LiveVideoPreview stream={previewStream} /> : null}
 
