@@ -19,6 +19,12 @@ export interface ChatActivity extends RoomEvent {
   active: boolean;
 }
 
+interface LegacyTypingEvent extends RoomEvent {
+  userId: string;
+  sessionId: string;
+  typing: boolean;
+}
+
 interface MessageEvent extends RoomEvent {
   messageId: string;
 }
@@ -70,15 +76,20 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
         return next;
       });
     };
+    const onLegacyTyping = (event: LegacyTypingEvent) => {
+      if (typeof event?.typing === 'boolean') onActivity({ ...event, kind: 'typing', active: event.typing });
+    };
     const onDisconnect = () => setActivityMap(new Map());
     connection.on('chat:message', onMessage);
     connection.on('chat:activity', onActivity);
+    connection.on('chat:typing', onLegacyTyping);
     connection.on('disconnect', onDisconnect);
     setConnectionState({ token, socket: connection });
     connection.connect();
     return () => {
       connection.off('chat:message', onMessage);
       connection.off('chat:activity', onActivity);
+      connection.off('chat:typing', onLegacyTyping);
       connection.off('disconnect', onDisconnect);
       connection.disconnect();
       setActivityMap(new Map());
@@ -135,7 +146,10 @@ export function useTypingRoom(socket: Socket | null, channelId: string, parentId
 
   const emitActivity = useCallback((kind: ActivityKind, active: boolean) => {
     const connection = socketRef.current;
-    if (connection?.connected && joined.current) connection.emit('chat:activity', { channelId, parentId, kind, active });
+    if (connection?.connected && joined.current) {
+      connection.emit('chat:activity', { channelId, parentId, kind, active });
+      if (kind === 'typing') connection.emit('chat:typing', { channelId, parentId, typing: active });
+    }
   }, [channelId, parentId]);
 
   const stopTyping = useCallback(() => {
@@ -197,9 +211,13 @@ export function useTypingRoom(socket: Socket | null, channelId: string, parentId
         return next;
       });
     };
+    const onLegacyTyping = (event: LegacyTypingEvent) => {
+      if (typeof event?.typing === 'boolean') onActivity({ ...event, kind: 'typing', active: event.typing });
+    };
     socket.on('connect', join);
     socket.on('disconnect', onDisconnect);
     socket.on('chat:activity', onActivity);
+    socket.on('chat:typing', onLegacyTyping);
     if (socket.connected) join();
     const timer = setInterval(() => setActivities((current) => {
       if (![...current.values()].some((entry) => entry.expiresAt <= Date.now())) return current;
@@ -215,6 +233,7 @@ export function useTypingRoom(socket: Socket | null, channelId: string, parentId
       socket.off('connect', join);
       socket.off('disconnect', onDisconnect);
       socket.off('chat:activity', onActivity);
+      socket.off('chat:typing', onLegacyTyping);
     };
   }, [socket, channelId, parentId, myUserId, enabled, stopTyping, notifyRecording]);
 
