@@ -24,11 +24,13 @@ import {
 import { channelLabel } from './format';
 import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
+import { useChatSocket, useTypingRoom } from './useChatSocket';
 import { Composer } from './components/Composer';
 import { AddMembersDialog, ChatDialogsHost, openChatDialog } from './components/dialogs';
 import { MessageList } from './components/MessageList';
 import { PersonAvatar } from './components/PersonAvatar';
 import { ThreadPane } from './components/ThreadPane';
+import { TypingIndicator } from './components/TypingIndicator';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -93,6 +95,7 @@ function useEnsureDefaultChannels(channels: ChannelSummary[] | undefined) {
 
 function ChannelView({ channelId }: { channelId: string }) {
   const { user } = useAuth();
+  const socket = useChatSocket();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -116,6 +119,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && (meta?.posting_policy !== 'managers' || isPrivileged);
   const isOwner = summary?.role === 'owner' || user?.accessRole === 'admin';
+  const typing = useTypingRoom(socket, channelId, null, user?.id, isMember);
 
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
 
@@ -309,13 +313,18 @@ function ChannelView({ channelId }: { channelId: string }) {
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
+          {isMember ? <TypingIndicator userIds={typing.typingUserIds} byId={byId} /> : null}
           {canPost ? (
             <Composer
               key={channelId}
               channelId={channelId}
               people={people}
               placeholder={`Message ${prefix}${title}`}
-              onSubmit={({ body, mentions, files }) => send.mutateAsync({ channelId, body, mentions, files })}
+              onTypingChange={typing.notifyTyping}
+              onSubmit={async ({ body, mentions, files }) => {
+                const message = await send.mutateAsync({ channelId, body, mentions, files });
+                if (socket?.connected) socket.emit('chat:message:sent', { channelId, parentId: null, messageId: message.id });
+              }}
             />
           ) : !isMember ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3">
@@ -340,6 +349,7 @@ function ChannelView({ channelId }: { channelId: string }) {
 
       {threadId ? (
         <ThreadPane
+          socket={socket}
           parentId={threadId}
           channelTitle={`${prefix}${title}`}
           byId={byId}

@@ -54,6 +54,7 @@ interface ComposerProps {
   compact?: boolean;
   channelId?: string;
   parentId?: string | null;
+  onTypingChange?: (active: boolean) => void;
 }
 
 export function Composer({
@@ -69,6 +70,7 @@ export function Composer({
   compact,
   channelId,
   parentId,
+  onTypingChange,
 }: ComposerProps) {
   const [text, setText] = useState(initialText);
   const [files, setFiles] = useState<File[]>([]);
@@ -260,6 +262,7 @@ export function Composer({
     const { body, mentions } = namesToTokens(text.trim(), picked);
     try {
       await scheduleMessage.mutateAsync({ channelId, parentId, body, mentions, sendAt: date.toISOString() });
+      onTypingChange?.(false);
       setText('');
       setPicked(new Map());
       setScheduleOpen(false);
@@ -280,6 +283,7 @@ export function Composer({
   const submit = async () => {
     const trimmed = text.trim();
     if ((!trimmed && files.length === 0) || sending || recording) return;
+    onTypingChange?.(false);
     const { body, mentions } = namesToTokens(trimmed, picked);
     const pendingFiles = files;
     setSending(true);
@@ -455,10 +459,14 @@ export function Composer({
         onChange={(e) => {
           setText(e.target.value);
           updateMentionQuery(e.target.value, e.target.selectionStart);
+          onTypingChange?.(Boolean(e.target.value.trim()));
         }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
-        onBlur={() => setTimeout(() => { if (document.activeElement !== textareaRef.current) setMentionQuery(null); }, 150)}
+        onBlur={() => {
+          onTypingChange?.(false);
+          setTimeout(() => { if (document.activeElement !== textareaRef.current) setMentionQuery(null); }, 150);
+        }}
         className={cn(
           'block w-full resize-none bg-transparent px-3 text-[14px] leading-relaxed outline-none placeholder:text-muted-foreground',
           compact ? 'py-2' : 'py-2.5',

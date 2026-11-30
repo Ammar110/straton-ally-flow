@@ -1,5 +1,26 @@
 # Welcome to your Lovable project
 
+## Realtime chat
+
+The existing Node server hosts Socket.IO alongside the API. Messages and chat permissions remain in Supabase; Socket.IO carries typing indicators and immediate saved-message notifications. The channel and thread indicators show who is typing and clear when typing stops or a connection closes.
+
+For local development, start the Node server with `node --env-file=.env.local server.js` on port 3000 and Vite with `npm run dev` on port 8080. Vite proxies `/socket.io` to the Node server. The Node process needs `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (or `VITE_SUPABASE_ANON_KEY` / `SUPABASE_ANON_KEY`), and the existing server variables such as `STRIPE_SECRET_KEY`. Vite loads the Supabase variables from `.env.local`.
+
+On the existing Node/Docker host, serve the frontend and Socket.IO from the same origin when possible. If Netlify serves the frontend, set `VITE_SOCKET_URL=https://your-node-host.example` in its build environment and `SOCKET_ALLOWED_ORIGINS=https://your-netlify-site.example` in the Node runtime environment. Use comma-separated origins for multiple frontend domains. The reverse proxy must forward WebSocket upgrades on `/socket.io`. Both frontend and socket host should use HTTPS in production.
+
+For a Docker build, pass the public frontend values as build arguments and set the Node runtime values separately:
+
+```sh
+docker build \
+  --build-arg VITE_SUPABASE_URL="$VITE_SUPABASE_URL" \
+  --build-arg VITE_SUPABASE_PUBLISHABLE_KEY="$VITE_SUPABASE_PUBLISHABLE_KEY" \
+  --build-arg VITE_SOCKET_URL="$VITE_SOCKET_URL" \
+  -t straton-ally-flow .
+docker run -p 3000:3000 --env-file ./server.env straton-ally-flow
+```
+
+`VITE_SOCKET_URL` can be omitted when this same container serves the frontend. `server.env` must provide the Supabase URL, publishable key, Stripe key, and any other existing server settings; keep it outside the image and source control. The current Socket.IO server uses in-memory rooms, so run one Node instance until a shared adapter is configured. If the socket host is unavailable, stored messages continue through Supabase Realtime; typing indicators disappear until it reconnects.
+
 ## Project info
 
 **URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID

@@ -1,12 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import type { Socket } from 'socket.io-client';
+import { useAuth } from '@/hooks/useAuth';
 import { useSendMessage, useThread } from '../api';
+import { useTypingRoom } from '../useChatSocket';
 import type { DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { MessageItem } from './MessageItem';
 import { shouldGroup } from './MessageList';
+import { TypingIndicator } from './TypingIndicator';
 
 interface ThreadPaneProps {
+  socket: Socket | null;
   parentId: string;
   channelTitle: string;
   byId: Map<string, DirectoryPerson>;
@@ -16,11 +21,14 @@ interface ThreadPaneProps {
   onClose: () => void;
 }
 
-export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canReact, onClose }: ThreadPaneProps) {
+export function ThreadPane({ socket, parentId, channelTitle, byId, people, canPost, canReact, onClose }: ThreadPaneProps) {
+  const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
   const endRef = useRef<HTMLDivElement>(null);
   const replies = thread.data?.replies ?? [];
+  const parent = thread.data?.parent;
+  const typing = useTypingRoom(socket, parent?.channel_id ?? '', parentId, user?.id, Boolean(parent));
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
@@ -33,8 +41,6 @@ export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canR
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-
-  const parent = thread.data?.parent;
 
   return (
     <aside
@@ -85,6 +91,7 @@ export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canR
         )}
       </div>
 
+      {parent && canReact ? <div className="shrink-0 px-3"><TypingIndicator userIds={typing.typingUserIds} byId={byId} /></div> : null}
       {parent && canPost ? (
         <div className="shrink-0 p-3 pt-0">
           <Composer
@@ -93,9 +100,11 @@ export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canR
             parentId={parentId}
             people={people}
             placeholder="Reply…"
-            onSubmit={({ body, mentions, files }) =>
-              send.mutateAsync({ channelId: parent.channel_id, parentId, body, mentions, files })
-            }
+            onTypingChange={typing.notifyTyping}
+            onSubmit={async ({ body, mentions, files }) => {
+              const message = await send.mutateAsync({ channelId: parent.channel_id, parentId, body, mentions, files });
+              if (socket?.connected) socket.emit('chat:message:sent', { channelId: parent.channel_id, parentId, messageId: message.id });
+            }}
           />
         </div>
       ) : null}

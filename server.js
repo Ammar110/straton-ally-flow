@@ -5,6 +5,9 @@ import { createClient } from '@supabase/supabase-js';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import { attachChatSocket } from './server/chat-socket.js';
+import { createChatSocketAccess } from './server/chat-socket-auth.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const distDir = join(__dirname, 'dist');
@@ -203,6 +206,18 @@ app.use((req, res, next) => {
   res.status(404).send('Not found');
 });
 
-app.listen(port, host, () => {
+const httpServer = createServer(app);
+const socketKey = process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+if (supabaseUrl && socketKey) {
+  const allowedOrigins = (process.env.SOCKET_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
+  attachChatSocket(httpServer, {
+    ...createChatSocketAccess(supabaseUrl, socketKey),
+    allowedOrigins,
+  });
+} else {
+  console.warn('Socket.IO chat disabled: set VITE_SUPABASE_URL and a Supabase publishable/anon key');
+}
+
+httpServer.listen(port, host, () => {
   console.log(`Server running on http://${host}:${port}`);
 });
