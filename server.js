@@ -141,7 +141,7 @@ function allowChatApiOrigin(req, res) {
   if (!sameHost && !allowedOrigins.includes(origin)) return false;
   res.set('Access-Control-Allow-Origin', origin);
   res.set('Vary', 'Origin');
-  res.set('Access-Control-Allow-Headers', 'Authorization');
+  res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   return true;
 }
@@ -174,8 +174,13 @@ const huddles = createHuddleService({
   apiKey: process.env.LIVEKIT_API_KEY,
   apiSecret: process.env.LIVEKIT_API_SECRET,
   chatAccess,
+  notificationDb: process.env.SUPABASE_SERVICE_ROLE_KEY ? supabase : null,
 });
 app.options('/api/chat/huddle/:channelId', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return res.sendStatus(204);
+});
+app.options('/api/chat/huddle/:channelId/announce', (req, res) => {
   if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
   return res.sendStatus(204);
 });
@@ -186,6 +191,10 @@ app.get('/api/chat/huddle/:channelId', (req, res) => {
 app.post('/api/chat/huddle/:channelId', (req, res) => {
   if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
   return huddles.join(req, res);
+});
+app.post('/api/chat/huddle/:channelId/announce', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return huddles.announce(req, res);
 });
 
 // API: Stripe Webhook

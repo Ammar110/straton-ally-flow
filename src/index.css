@@ -4,6 +4,14 @@
 @tailwind components;
 @tailwind utilities;
 
+.huddle-presentation:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border: 0;
+  border-radius: 0;
+  background: #090c11;
+}
+
 /*
  * FLOW design system: calm, dense, neutral surfaces with one indigo accent.
  * Hairline borders instead of shadows; 8px spacing grid; Inter throughout.

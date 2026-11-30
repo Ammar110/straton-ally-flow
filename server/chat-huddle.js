@@ -3,7 +3,7 @@ import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
 const MAX_PARTICIPANTS = 8;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function createHuddleService({ url, apiKey, apiSecret, chatAccess, roomService } = {}) {
+export function createHuddleService({ url, apiKey, apiSecret, chatAccess, roomService, notificationDb } = {}) {
   const enabled = Boolean(url && apiKey && apiSecret && chatAccess);
   const rooms = enabled
     ? roomService ?? new RoomServiceClient(url.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), apiKey, apiSecret)
@@ -32,7 +32,7 @@ export function createHuddleService({ url, apiKey, apiSecret, chatAccess, roomSe
       const access = await authorize(req);
       if (access.status) return res.status(access.status).json({ error: access.error });
       const [room] = await rooms.listRooms([access.roomName]);
-      return res.json({ active: Boolean(room?.numParticipants), participants: room?.numParticipants ?? 0, maxParticipants: MAX_PARTICIPANTS });
+      return res.json({ active: Boolean(room?.numParticipants), participants: room?.numParticipants ?? 0, roomSid: room?.numParticipants ? room.sid : null, maxParticipants: MAX_PARTICIPANTS });
     } catch (error) {
       console.error('Huddle status failed:', error);
       return res.status(502).json({ error: 'Could not load huddle status' });
@@ -44,6 +44,13 @@ export function createHuddleService({ url, apiKey, apiSecret, chatAccess, roomSe
       const access = await authorize(req);
       if (access.status) return res.status(access.status).json({ error: access.error });
       const [existing] = await rooms.listRooms([access.roomName]);
+      const expectedRoomSid = req.body?.expectedRoomSid;
+      if (expectedRoomSid !== undefined && (typeof expectedRoomSid !== 'string' || expectedRoomSid.length > 128)) {
+        return res.status(400).json({ error: 'Invalid huddle invitation' });
+      }
+      if (expectedRoomSid && (!existing?.numParticipants || existing.sid !== expectedRoomSid)) {
+        return res.status(410).json({ error: 'This huddle has ended' });
+      }
       if (!existing) {
         try {
           await rooms.createRoom({ name: access.roomName, maxParticipants: MAX_PARTICIPANTS, emptyTimeout: 60, departureTimeout: 30 });
@@ -66,5 +73,30 @@ export function createHuddleService({ url, apiKey, apiSecret, chatAccess, roomSe
     }
   }
 
-  return { status, join };
+  async function announce(req, res) {
+    try {
+      const access = await authorize(req);
+      if (access.status) return res.status(access.status).json({ error: access.error });
+      if (!notificationDb) return res.status(503).json({ error: 'Huddle invitations are not configured on this server' });
+      const [room] = await rooms.listRooms([access.roomName]);
+      if (!room?.sid || !room.numParticipants) return res.status(409).json({ error: 'Connect to the huddle before inviting people' });
+      const participants = await rooms.listParticipants(access.roomName);
+      if (!participants.some((participant) => participant.identity === access.actor.userId)) {
+        return res.status(409).json({ error: 'Connect to the huddle before inviting people' });
+      }
+      const { data, error } = await notificationDb.rpc('announce_chat_huddle', {
+        _channel_id: access.channelId,
+        _room_sid: room.sid,
+        _actor_id: access.actor.userId,
+        _actor_name: access.actor.name || 'A teammate',
+      });
+      if (error) throw error;
+      return res.json({ announced: Boolean(data), roomSid: room.sid });
+    } catch (error) {
+      console.error('Huddle invitations failed:', error);
+      return res.status(502).json({ error: 'Could not send huddle invitations' });
+    }
+  }
+
+  return { status, join, announce };
 }

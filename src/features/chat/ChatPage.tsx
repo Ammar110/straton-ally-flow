@@ -127,12 +127,23 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const meta = summary ?? channelQuery.data;
   const isMember = Boolean(summary);
   const huddleStatus = useHuddleStatus(channelId, isMember);
+  const invitedRoomSid = searchParams.get('huddle') === 'join' ? searchParams.get('room') : null;
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && (meta?.posting_policy !== 'managers' || isPrivileged);
   const isOwner = summary?.role === 'owner' || user?.accessRole === 'admin';
   const typing = useTypingRoom(socket, channelId, null, user?.id, isMember);
 
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
+  useEffect(() => {
+    if (!invitedRoomSid || !isMember || !meta) return;
+    onStartHuddle({ channelId, title: channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id), expectedRoomSid: invitedRoomSid });
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('huddle');
+      next.delete('room');
+      return next;
+    }, { replace: true });
+  }, [invitedRoomSid, isMember, meta, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, onStartHuddle, setSearchParams]);
   const otherActivity = useMemo(() => {
     const best = new Map<string, (typeof activities)[number]>();
     for (const activity of activities) {
@@ -240,7 +251,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
 
           <div className="ml-auto flex items-center gap-0.5">
             {isMember ? (
-              <button type="button" onClick={() => onStartHuddle({ channelId, title })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition', huddleStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'bg-muted text-foreground hover:bg-muted/70')} aria-label={huddleStatus.data?.active ? `Join huddle, ${huddleStatus.data.participants} people inside` : 'Start huddle'}>
+              <button type="button" onClick={() => onStartHuddle({ channelId, title, expectedRoomSid: huddleStatus.data?.roomSid ?? undefined, announceOnConnect: !huddleStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition', huddleStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'bg-muted text-foreground hover:bg-muted/70')} aria-label={huddleStatus.data?.active ? `Join huddle, ${huddleStatus.data.participants} people inside` : 'Start huddle'}>
                 <Headphones className="h-4 w-4" />
                 <span className="hidden sm:inline">{huddleStatus.data?.active ? 'Join huddle' : 'Huddle'}</span>
                 {huddleStatus.data?.active ? <span className="rounded-md bg-emerald-500/15 px-1.5 tabular-nums">{huddleStatus.data.participants}</span> : null}

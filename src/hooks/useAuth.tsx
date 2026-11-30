@@ -183,6 +183,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 </ToastAction>
               ),
             });
+          } else if (row.type === 'huddle_started' && row.action_url) {
+            toast({
+              title: row.title || 'Huddle started',
+              description: row.body || 'Your teammate started a huddle.',
+              action: (
+                <ToastAction altText="Join huddle" onClick={() => navigate(row.action_url!)}>
+                  Join huddle
+                </ToastAction>
+              ),
+            });
           } else if (isFocused) {
             toast({
               title: row.title || 'Notification',
@@ -235,7 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       channel.unsubscribe();
     };
-  }, [session?.user?.id, user?.role, user?.isTeamLead, queryClient]);
+  }, [session?.user?.id, user?.role, user?.isTeamLead, queryClient, navigate]);
 
   const refetch = async () => {
     await fetchUser();
