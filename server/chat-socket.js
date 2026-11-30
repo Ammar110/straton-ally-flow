@@ -2,6 +2,7 @@ import { Server } from 'socket.io';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TYPING_TIMEOUT_MS = 5_000;
+const RECORDING_TIMEOUT_MS = 8_000;
 const ACCESS_RECHECK_MS = 30_000;
 
 export function chatRoom(channelId, parentId = null) {
@@ -52,23 +53,28 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
     const actor = socket.data.actor;
     const rooms = new Map();
     const roomVersions = new Map();
-    const typingTimers = new Map();
+    const activityTimers = new Map();
     let lastMessageSignalAt = 0;
     const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, actor.expiresAt - Date.now()));
 
-    const stopTyping = (room) => {
-      const timer = typingTimers.get(room.key);
-      if (!timer) return;
-      clearTimeout(timer);
-      typingTimers.delete(room.key);
-      socket.to(room.key).emit('chat:typing', {
+    const publishActivity = (room, kind, active) => {
+      const event = {
         channelId: room.channelId, parentId: room.parentId,
-        userId: actor.userId, sessionId: socket.id, typing: false,
-      });
+        userId: actor.userId, sessionId: socket.id, kind, active,
+      };
+      socket.to(room.parentId ? [room.key, chatRoom(room.channelId)] : room.key).emit('chat:activity', event);
+    };
+
+    const stopActivity = (room) => {
+      const current = activityTimers.get(room.key);
+      if (!current) return;
+      clearTimeout(current.timer);
+      activityTimers.delete(room.key);
+      publishActivity(room, current.kind, false);
     };
 
     const leaveRoom = (room) => {
-      stopTyping(room);
+      stopActivity(room);
       rooms.delete(room.key);
       socket.leave(room.key);
     };
@@ -96,12 +102,12 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
       if (room && rooms.has(room.key)) leaveRoom(room);
     });
 
-    socket.on('chat:typing', async (payload) => {
+    socket.on('chat:activity', async (payload) => {
       const room = parseRoom(payload);
-      if (!room || typeof payload.typing !== 'boolean') return;
+      if (!room || typeof payload.active !== 'boolean' || !['typing', 'audio', 'video'].includes(payload.kind)) return;
       const joined = rooms.get(room.key);
       if (!joined) return;
-      if (!payload.typing) return stopTyping(room);
+      if (!payload.active) return stopActivity(room);
 
       // Permissions can change while a socket stays open. Recheck before relaying.
       if (Date.now() - joined.checkedAt > ACCESS_RECHECK_MS) {
@@ -116,12 +122,12 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
         }
       }
       if (!joined.canPost) return;
-      socket.to(room.key).volatile.emit('chat:typing', {
-        channelId: room.channelId, parentId: room.parentId,
-        userId: actor.userId, sessionId: socket.id, typing: true,
-      });
-      clearTimeout(typingTimers.get(room.key));
-      typingTimers.set(room.key, setTimeout(() => stopTyping(room), TYPING_TIMEOUT_MS));
+      const current = activityTimers.get(room.key);
+      if (current && current.kind !== payload.kind) stopActivity(room);
+      else if (current) clearTimeout(current.timer);
+      publishActivity(room, payload.kind, true);
+      const duration = payload.kind === 'typing' ? TYPING_TIMEOUT_MS : RECORDING_TIMEOUT_MS;
+      activityTimers.set(room.key, { kind: payload.kind, timer: setTimeout(() => stopActivity(room), duration) });
     });
 
     socket.on('chat:message:sent', async (payload) => {
@@ -147,7 +153,7 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
           else {
             room.canPost = Boolean(access.canPost);
             room.checkedAt = Date.now();
-            if (!room.canPost) stopTyping(room);
+            if (!room.canPost) stopActivity(room);
           }
         } catch {
           leaveRoom(room);
@@ -158,7 +164,7 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
     socket.on('disconnecting', () => {
       clearTimeout(expiryTimer);
       clearInterval(recheckTimer);
-      for (const room of rooms.values()) stopTyping(room);
+      for (const room of rooms.values()) stopActivity(room);
       rooms.clear();
       roomVersions.clear();
     });

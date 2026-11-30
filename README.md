@@ -2,7 +2,9 @@
 
 ## Realtime chat
 
-The existing Node server hosts Socket.IO alongside the API. Messages and chat permissions remain in Supabase; Socket.IO carries typing indicators and immediate saved-message notifications. The channel and thread indicators show who is typing and clear when typing stops or a connection closes.
+The existing Node server hosts Socket.IO alongside the API. Messages and chat permissions remain in Supabase; Socket.IO carries typing, voice recording, video recording, and immediate saved-message notifications. The chat sidebar watches joined channels, so it shows activity beside the conversation name even while another channel is open. Activity clears when a person stops or a connection closes.
+
+Video clips and other attachments over 6 MB use Supabase's chunked upload endpoint with progress. A live camera view appears while recording, and a playable preview appears before sending. Apply `supabase/migrations/20261130000001_chat_orphan_upload_cleanup.sql` along with the other migrations so failed sends can remove staged files.
 
 For local development, start the Node server with `node --env-file=.env.local server.js` on port 3000 and Vite with `npm run dev` on port 8080. Vite proxies `/socket.io` to the Node server. The Node process needs `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (or `VITE_SUPABASE_ANON_KEY` / `SUPABASE_ANON_KEY`), and the existing server variables such as `STRIPE_SECRET_KEY`. Vite loads the Supabase variables from `.env.local`.
 

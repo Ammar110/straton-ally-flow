@@ -56,9 +56,10 @@ export function useDirectory() {
   return { ...query, people: query.data ?? [], byId };
 }
 
-export function useMyChannels() {
+export function useMyChannels(enabled = true) {
   return useQuery({
     queryKey: chatKeys.channels(),
+    enabled,
     staleTime: 15_000,
     queryFn: async () => unwrap<ChannelSummary[]>(await db.rpc('get_my_channels')) ?? [],
   });
@@ -121,12 +122,28 @@ export function useThread(parentId: string | undefined) {
   return useQuery({
     queryKey: chatKeys.thread(parentId ?? ''),
     enabled: Boolean(parentId),
-    queryFn: async () => {
-      const [parent, replies] = await Promise.all([
-        db.from('messages').select(MESSAGE_COLUMNS).eq('id', parentId).maybeSingle(),
-        db.from('messages').select(MESSAGE_COLUMNS).eq('parent_id', parentId).order('created_at', { ascending: true }).limit(500),
-      ]);
-      return { parent: unwrap<ChatMessage | null>(parent), replies: unwrap<ChatMessage[]>(replies) ?? [] };
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      signal.addEventListener('abort', onAbort, { once: true });
+      let timeout: ReturnType<typeof setTimeout>;
+      const timeoutResult = new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(new Error('The thread request timed out'));
+        }, 12_000);
+      });
+      try {
+        const [parent, replies] = await Promise.race([Promise.all([
+          db.from('messages').select(MESSAGE_COLUMNS).eq('id', parentId).maybeSingle().abortSignal(controller.signal),
+          db.from('messages').select(MESSAGE_COLUMNS).eq('parent_id', parentId).order('created_at', { ascending: true }).limit(500).abortSignal(controller.signal),
+        ]), timeoutResult]);
+        return { parent: unwrap<ChatMessage | null>(parent), replies: unwrap<ChatMessage[]>(replies) ?? [] };
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', onAbort);
+      }
     },
   });
 }
@@ -214,6 +231,7 @@ export interface SendInput {
   mentions: string[];
   parentId?: string | null;
   files?: File[];
+  onUploadProgress?: (fileName: string, percent: number) => void;
 }
 
 export interface ScheduledChatMessage {
@@ -301,30 +319,18 @@ export function useSendMessage() {
   const { user } = useAuth();
 
   return useMutation({
-    mutationFn: async ({ channelId, body, mentions, parentId, files = [] }: SendInput) => {
-      const inserted = unwrap<ChatMessage>(
-        await db
-          .from('messages')
-          .insert({
-            channel_id: channelId,
-            user_id: user!.id,
-            body,
-            mentions,
-            parent_id: parentId ?? null,
-            metadata: files.length > 0 ? { attachment_count: files.length } : {},
-          })
-          .select(MESSAGE_COLUMNS)
-          .single(),
-      );
-
-      if (files.length > 0) {
+    mutationFn: async ({ channelId, body, mentions, parentId, files = [], onUploadProgress }: SendInput) => {
+      const uploadedPaths: string[] = [];
+      let inserted: ChatMessage | null = null;
+      try {
         const rows = [];
+        const uploadChatFile = files.length > 0 ? (await import('./uploadChatFile')).uploadChatFile : null;
         for (const file of files) {
-          const path = `${channelId}/${crypto.randomUUID()}/${file.name}`;
-          const { error } = await supabase.storage.from('chat-files').upload(path, file, { contentType: file.type || undefined });
-          if (error) throw error;
+          const path = `${channelId}/${user!.id}/${crypto.randomUUID()}/${file.name}`;
+          onUploadProgress?.(file.name, 0);
+          await uploadChatFile!(path, file, (percent) => onUploadProgress?.(file.name, percent));
+          uploadedPaths.push(path);
           rows.push({
-            message_id: inserted.id,
             channel_id: channelId,
             uploader_id: user!.id,
             storage_path: path,
@@ -333,12 +339,33 @@ export function useSendMessage() {
             size_bytes: file.size,
           });
         }
-        const attachments = unwrap<ChatMessage['message_attachments']>(
-          await db.from('message_attachments').insert(rows).select('id, file_name, mime_type, size_bytes, storage_path'),
+
+        inserted = unwrap<ChatMessage>(
+          await db.from('messages').insert({
+            channel_id: channelId,
+            user_id: user!.id,
+            body,
+            mentions,
+            parent_id: parentId ?? null,
+            metadata: files.length > 0 ? { attachment_count: files.length } : {},
+          }).select(MESSAGE_COLUMNS).single(),
         );
-        inserted.message_attachments = attachments ?? [];
+
+        if (rows.length > 0) {
+          const attachments = unwrap<ChatMessage['message_attachments']>(
+            await db.from('message_attachments').insert(rows.map((row) => ({ ...row, message_id: inserted!.id })))
+              .select('id, file_name, mime_type, size_bytes, storage_path'),
+          );
+          inserted.message_attachments = attachments ?? [];
+        }
+        return inserted;
+      } catch (error) {
+        await Promise.allSettled([
+          inserted ? db.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', inserted.id) : Promise.resolve(),
+          uploadedPaths.length > 0 ? supabase.storage.from('chat-files').remove(uploadedPaths) : Promise.resolve(),
+        ]);
+        throw error;
       }
-      return inserted;
     },
     onMutate: ({ channelId, body, mentions, parentId }) => {
       if (!user) return;

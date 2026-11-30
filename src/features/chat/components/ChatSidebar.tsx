@@ -5,6 +5,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useDirectory, useMyChannels } from '../api';
+import { activityLabel, activityPriority } from '../activity-format';
+import { useChatActivities, type ChatActivity } from '../useChatSocket';
 import { channelLabel } from '../format';
 import type { ChannelSummary } from '../types';
 import { openChatDialog } from './dialogs';
@@ -15,7 +17,17 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
   const { pathname } = useLocation();
   const { data: channels = [], isLoading } = useMyChannels();
   const { byId } = useDirectory();
+  const activities = useChatActivities();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const activityByChannel = useMemo(() => {
+    const result = new Map<string, ChatActivity>();
+    for (const activity of activities) {
+      const current = result.get(activity.channelId);
+      if (!current || activityPriority(activity.kind) > activityPriority(current.kind)) result.set(activity.channelId, activity);
+    }
+    return result;
+  }, [activities]);
 
   const { starred, rooms, dms } = useMemo(() => {
     const byName = (a: ChannelSummary, b: ChannelSummary) => (a.name ?? '').localeCompare(b.name ?? '');
@@ -48,7 +60,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
         <ul>
           {items.map((channel) => (
             <li key={channel.id}>
-              <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} onNavigate={onNavigate} />
+              <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} activity={activityByChannel.get(channel.id)} onNavigate={onNavigate} />
             </li>
           ))}
         </ul>
@@ -143,25 +155,29 @@ function ChannelRow({
   channel,
   active,
   label,
+  activity,
   onNavigate,
 }: {
   channel: ChannelSummary;
   active: boolean;
   label: string;
+  activity?: ChatActivity;
   onNavigate?: () => void;
 }) {
   const { user } = useAuth();
   const { byId } = useDirectory();
   const unread = channel.unread_count > 0 && !active;
   const otherIds = (channel.dm_user_ids ?? []).filter((id) => id !== user?.id);
+  const activityText = activity ? `${activity.parentId ? 'Thread · ' : ''}${activityLabel(activity, byId)}${activity.kind === 'typing' ? '…' : ''}` : null;
 
   return (
     <Link
       to={`/chat/${channel.id}`}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
+      aria-label={activityText ? `${label}. ${activityText}` : label}
       className={cn(
-        'flex h-8 items-center gap-2 rounded-md px-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
         active ? 'sidebar-item-active' : 'text-sidebar-foreground hover:bg-sidebar-accent/60',
         channel.muted && !active && 'opacity-60',
       )}
@@ -179,7 +195,10 @@ function ChannelRow({
       ) : (
         <Hash className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
-      <span className={cn('min-w-0 flex-1 truncate', unread && 'font-semibold text-foreground')}>{label}</span>
+      <span className="min-w-0 flex-1">
+        <span className={cn('block truncate', unread && 'font-semibold text-foreground')}>{label}</span>
+        {activityText ? <span className="flex items-center gap-1 truncate text-[11px] text-primary"><span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" /><span className="truncate">{activityText}</span></span> : null}
+      </span>
       {channel.mention_count > 0 && !active ? (
         <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
           {channel.mention_count > 9 ? '9+' : channel.mention_count}

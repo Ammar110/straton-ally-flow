@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Bell, BellOff, Hash, Link2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -22,9 +22,10 @@ import {
   chatKeys,
 } from './api';
 import { channelLabel } from './format';
+import { activityLabel, activityPriority } from './activity-format';
 import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
-import { useChatSocket, useTypingRoom } from './useChatSocket';
+import { useChatActivities, useChatSocket, useTypingRoom } from './useChatSocket';
 import { Composer } from './components/Composer';
 import { AddMembersDialog, ChatDialogsHost, openChatDialog } from './components/dialogs';
 import { MessageList } from './components/MessageList';
@@ -96,10 +97,12 @@ function useEnsureDefaultChannels(channels: ChannelSummary[] | undefined) {
 function ChannelView({ channelId }: { channelId: string }) {
   const { user } = useAuth();
   const socket = useChatSocket();
+  const activities = useChatActivities();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const threadId = searchParams.get('thread') ?? undefined;
+  const [selectedThreadParent, setSelectedThreadParent] = useState<ChatMessage | null>(null);
   const highlightId = location.hash.startsWith('#m-') ? location.hash.slice(3) : undefined;
 
   const { data: channels } = useMyChannels();
@@ -122,6 +125,16 @@ function ChannelView({ channelId }: { channelId: string }) {
   const typing = useTypingRoom(socket, channelId, null, user?.id, isMember);
 
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
+  const otherActivity = useMemo(() => {
+    const best = new Map<string, (typeof activities)[number]>();
+    for (const activity of activities) {
+      if (activity.channelId === channelId) continue;
+      const current = best.get(activity.channelId);
+      if (!current || activityPriority(activity.kind) > activityPriority(current.kind)) best.set(activity.channelId, activity);
+    }
+    return [...best.values()].map((activity) => ({ activity, channel: channels?.find((candidate) => candidate.id === activity.channelId) }))
+      .filter((item): item is { activity: (typeof activities)[number]; channel: ChannelSummary } => Boolean(item.channel));
+  }, [activities, channels, channelId]);
 
   // Capture where the user left off once, so the "New" divider doesn't jump while reading.
   const [lastReadAt, setLastReadAt] = useState<string | null | undefined>(undefined);
@@ -153,7 +166,10 @@ function ChannelView({ channelId }: { channelId: string }) {
   }, [scheduleMarkRead]);
 
   const openThread = useCallback(
-    (message: ChatMessage) => setSearchParams((p) => (p.set('thread', message.id), p)),
+    (message: ChatMessage) => {
+      setSelectedThreadParent(message);
+      setSearchParams((p) => (p.set('thread', message.id), p));
+    },
     [setSearchParams],
   );
   const closeThread = useCallback(() => setSearchParams((p) => (p.delete('thread'), p)), [setSearchParams]);
@@ -300,6 +316,18 @@ function ChannelView({ channelId }: { channelId: string }) {
           </div>
         </div>
 
+        {otherActivity.length > 0 ? (
+          <div className="flex gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5" aria-label="Activity in other chats">
+            {otherActivity.map(({ activity, channel }) => (
+              <Link key={channel.id} to={`/chat/${channel.id}`} className="inline-flex max-w-[280px] shrink-0 items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-[11px] text-primary hover:bg-primary/10">
+                <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+                <span className="max-w-28 truncate font-semibold">{channelLabel(channel, byId, user?.id)}</span>
+                <span className="truncate text-foreground/70">{activity.parentId ? 'Thread · ' : ''}{activityLabel(activity, byId)}{activity.kind === 'typing' ? '…' : ''}</span>
+              </Link>
+            ))}
+          </div>
+        ) : null}
+
         <MessageList
           channelId={channelId}
           channelTitle={`${prefix}${title}`}
@@ -313,7 +341,7 @@ function ChannelView({ channelId }: { channelId: string }) {
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
-          {isMember ? <TypingIndicator userIds={typing.typingUserIds} byId={byId} /> : null}
+          {isMember ? <TypingIndicator activities={typing.activities} byId={byId} /> : null}
           {canPost ? (
             <Composer
               key={channelId}
@@ -321,8 +349,9 @@ function ChannelView({ channelId }: { channelId: string }) {
               people={people}
               placeholder={`Message ${prefix}${title}`}
               onTypingChange={typing.notifyTyping}
-              onSubmit={async ({ body, mentions, files }) => {
-                const message = await send.mutateAsync({ channelId, body, mentions, files });
+              onRecordingChange={typing.notifyRecording}
+              onSubmit={async ({ body, mentions, files, onUploadProgress }) => {
+                const message = await send.mutateAsync({ channelId, body, mentions, files, onUploadProgress });
                 if (socket?.connected) socket.emit('chat:message:sent', { channelId, parentId: null, messageId: message.id });
               }}
             />
@@ -351,6 +380,7 @@ function ChannelView({ channelId }: { channelId: string }) {
         <ThreadPane
           socket={socket}
           parentId={threadId}
+          initialParent={selectedThreadParent?.id === threadId ? selectedThreadParent : undefined}
           channelTitle={`${prefix}${title}`}
           byId={byId}
           people={people}

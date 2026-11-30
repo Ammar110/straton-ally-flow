@@ -14,7 +14,7 @@ function acknowledge(socket, event, payload) {
   return new Promise((resolve) => socket.emit(event, payload, resolve));
 }
 
-test('Socket.IO authenticates and isolates typing and saved-message signals by room', async (t) => {
+test('Socket.IO authenticates and routes typing, recording, and saved-message signals', async (t) => {
   const server = createServer((_request, response) => {
     response.writeHead(404).end();
   });
@@ -61,13 +61,14 @@ test('Socket.IO authenticates and isolates typing and saved-message signals by r
   assert.equal((await acknowledge(charlie, 'chat:join', { channelId: otherChannelId, parentId: null })).ok, true);
 
   const outsideEvents = [];
-  charlie.on('chat:typing', (event) => outsideEvents.push(event));
+  charlie.on('chat:activity', (event) => outsideEvents.push(event));
   charlie.on('chat:message', (event) => outsideEvents.push(event));
-  const typing = once(bob, 'chat:typing');
-  alice.emit('chat:typing', { channelId, parentId: null, typing: true });
+  const typing = once(bob, 'chat:activity');
+  alice.emit('chat:activity', { channelId, parentId: null, kind: 'typing', active: true });
   const [typingEvent] = await typing;
   assert.equal(typingEvent.userId, 'alice');
-  assert.equal(typingEvent.typing, true);
+  assert.equal(typingEvent.kind, 'typing');
+  assert.equal(typingEvent.active, true);
 
   const message = once(bob, 'chat:message');
   alice.emit('chat:message:sent', { channelId, parentId: null, messageId });
@@ -75,17 +76,28 @@ test('Socket.IO authenticates and isolates typing and saved-message signals by r
   assert.equal(messageEvent.messageId, messageId);
   assert.deepEqual(outsideEvents, []);
 
+  assert.equal((await acknowledge(alice, 'chat:join', { channelId: otherChannelId, parentId: null })).ok, true);
+  const recording = once(charlie, 'chat:activity');
+  alice.emit('chat:activity', { channelId: otherChannelId, parentId: null, kind: 'video', active: true });
+  const [recordingEvent] = await recording;
+  assert.equal(recordingEvent.kind, 'video');
+  assert.equal(recordingEvent.channelId, otherChannelId);
+
   assert.equal((await acknowledge(alice, 'chat:join', { channelId, parentId: threadId })).ok, true);
   assert.equal((await acknowledge(dave, 'chat:join', { channelId, parentId: threadId })).ok, true);
-  const threadTyping = once(dave, 'chat:typing');
-  alice.emit('chat:typing', { channelId, parentId: threadId, typing: true });
+  const threadTyping = once(dave, 'chat:activity');
+  const channelThreadTyping = once(bob, 'chat:activity');
+  alice.emit('chat:activity', { channelId, parentId: threadId, kind: 'audio', active: true });
   const [threadEvent] = await threadTyping;
+  const [sidebarEvent] = await channelThreadTyping;
   assert.equal(threadEvent.parentId, threadId);
   assert.equal(threadEvent.userId, 'alice');
+  assert.equal(sidebarEvent.kind, 'audio');
+  assert.equal(sidebarEvent.parentId, threadId);
 
-  const stopped = once(bob, 'chat:typing');
+  const stopped = once(bob, 'chat:activity');
   alice.disconnect();
   const [stopEvent] = await stopped;
-  assert.equal(stopEvent.typing, false);
+  assert.equal(stopEvent.active, false);
   assert.equal(stopEvent.sessionId, typingEvent.sessionId);
 });

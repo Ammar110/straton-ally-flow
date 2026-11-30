@@ -39,6 +39,7 @@ export interface ComposerSubmit {
   body: string;
   mentions: string[];
   files: File[];
+  onUploadProgress?: (fileName: string, percent: number) => void;
 }
 
 interface ComposerProps {
@@ -55,6 +56,7 @@ interface ComposerProps {
   channelId?: string;
   parentId?: string | null;
   onTypingChange?: (active: boolean) => void;
+  onRecordingChange?: (kind: 'audio' | 'video' | null) => void;
 }
 
 export function Composer({
@@ -71,6 +73,7 @@ export function Composer({
   channelId,
   parentId,
   onTypingChange,
+  onRecordingChange,
 }: ComposerProps) {
   const [text, setText] = useState(initialText);
   const [files, setFiles] = useState<File[]>([]);
@@ -86,6 +89,8 @@ export function Composer({
   const [sendAt, setSendAt] = useState(() => format(addHours(new Date(), 1), "yyyy-MM-dd'T'HH:mm"));
   const [recording, setRecording] = useState<'audio' | 'video' | null>(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ fileName: string; percent: number } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectionRef = useRef({ start: 0, end: 0 });
@@ -93,6 +98,8 @@ export function Composer({
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const discardRecordingRef = useRef(false);
+  const recordingChangeRef = useRef(onRecordingChange);
+  recordingChangeRef.current = onRecordingChange;
   const scheduled = useScheduledMessages(channelId, parentId);
   const scheduleMessage = useScheduleMessage();
   const cancelScheduled = useCancelScheduledMessage();
@@ -110,6 +117,7 @@ export function Composer({
       recorderRef.current.stop();
     }
     streamRef.current?.getTracks().forEach((track) => track.stop());
+    recordingChangeRef.current?.(null);
   }, []);
 
   useEffect(() => {
@@ -212,7 +220,10 @@ export function Composer({
       const stream = await navigator.mediaDevices.getUserMedia(kind === 'video' ? { audio: true, video: true } : { audio: true });
       const candidates = kind === 'video' ? ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
       const mimeType = candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate));
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        ...(kind === 'video' ? { videoBitsPerSecond: 1_000_000, audioBitsPerSecond: 96_000 } : {}),
+      });
       streamRef.current = stream;
       recorderRef.current = recorder;
       chunksRef.current = [];
@@ -222,11 +233,18 @@ export function Composer({
         if (chunksRef.current.reduce((total, chunk) => total + chunk.size, 0) > MAX_FILE_BYTES) {
           discardRecordingRef.current = true;
           toast.error('Recording reached the 25 MB attachment limit');
-          recorder.stop();
+          if (recorder.state === 'recording') recorder.stop();
         }
+      };
+      recorder.onerror = () => {
+        discardRecordingRef.current = true;
+        toast.error('The recording stopped unexpectedly. Please try again.');
+        if (recorder.state === 'recording') recorder.stop();
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
+        setPreviewStream(null);
+        onRecordingChange?.(null);
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType });
         if (!discardRecordingRef.current && blob.size > 0) {
           const extension = recorder.mimeType.includes('mp4') ? 'mp4' : 'webm';
@@ -239,10 +257,16 @@ export function Composer({
       };
       recorder.start(1000);
       setRecording(kind);
+      setPreviewStream(kind === 'video' ? stream : null);
       setRecordingSeconds(0);
+      onTypingChange?.(false);
+      onRecordingChange?.(kind);
     } catch (error) {
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
+      recorderRef.current = null;
+      setPreviewStream(null);
+      onRecordingChange?.(null);
       toast.error(error instanceof Error ? error.message : 'Could not start recording');
     }
   };
@@ -287,11 +311,12 @@ export function Composer({
     const { body, mentions } = namesToTokens(trimmed, picked);
     const pendingFiles = files;
     setSending(true);
+    if (pendingFiles.length > 0) setUploadProgress({ fileName: pendingFiles[0].name, percent: 0 });
     // Clear immediately so sending feels instant; restore on failure.
     setText('');
     setFiles([]);
     try {
-      await onSubmit({ body, mentions, files: pendingFiles });
+      await onSubmit({ body, mentions, files: pendingFiles, onUploadProgress: (fileName, percent) => setUploadProgress({ fileName, percent }) });
       setPicked(new Map());
     } catch (error) {
       setText(trimmed);
@@ -299,6 +324,7 @@ export function Composer({
       toast.error(error instanceof Error ? error.message : 'Message not sent');
     } finally {
       setSending(false);
+      setUploadProgress(null);
       textareaRef.current?.focus();
     }
   };
@@ -450,6 +476,14 @@ export function Composer({
         </div>
       ) : null}
 
+      {files.some((file) => file.type.startsWith('video/')) ? (
+        <div className="flex flex-wrap gap-2 border-b border-border px-2 py-2" aria-label="Video clips ready to send">
+          {files.filter((file) => file.type.startsWith('video/')).map((file, index) => (
+            <VideoClipPreview key={`${file.name}-${index}`} file={file} />
+          ))}
+        </div>
+      ) : null}
+
       <textarea
         ref={textareaRef}
         value={text}
@@ -473,12 +507,21 @@ export function Composer({
         )}
       />
 
+      {recording === 'video' && previewStream ? <LiveVideoPreview stream={previewStream} /> : null}
+
       {recording ? (
         <div className="mx-2 mb-2 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-[12px]">
           <span className="h-2 w-2 animate-pulse rounded-full bg-destructive" />
           <span className="font-medium">Recording {recording} clip · {Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}</span>
           <button type="button" onClick={() => stopRecording()} className="ml-auto font-medium text-primary hover:underline">Stop and attach</button>
           <button type="button" onClick={() => stopRecording(true)} className="text-muted-foreground hover:underline">Discard</button>
+        </div>
+      ) : null}
+
+      {uploadProgress ? (
+        <div className="mx-2 mb-2 space-y-1.5 rounded-md bg-primary/5 px-3 py-2 text-[12px]" role="status">
+          <div className="flex justify-between gap-3"><span className="truncate">Uploading {uploadProgress.fileName}</span><span className="tabular-nums">{uploadProgress.percent}%</span></div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-primary/15"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${uploadProgress.percent}%` }} /></div>
         </div>
       ) : null}
 
@@ -629,3 +672,38 @@ const ComposerIconButton = forwardRef<HTMLButtonElement, { label: string; childr
   ),
 );
 ComposerIconButton.displayName = 'ComposerIconButton';
+
+function LiveVideoPreview({ stream }: { stream: MediaStream }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.srcObject = stream;
+    return () => { video.srcObject = null; };
+  }, [stream]);
+
+  return (
+    <div className="mx-2 mb-2 max-w-sm overflow-hidden rounded-lg border border-border bg-black">
+      <div className="relative">
+        <video ref={videoRef} autoPlay muted playsInline className="aspect-video w-full object-cover" aria-label="Live camera preview" />
+        <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-black/65 px-2 py-1 text-[11px] font-semibold text-white"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> Live preview</span>
+      </div>
+    </div>
+  );
+}
+
+function VideoClipPreview({ file }: { file: File }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const next = URL.createObjectURL(file);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file]);
+
+  return (
+    <div className="w-52 overflow-hidden rounded-lg border border-border bg-muted/30">
+      <video controls playsInline preload="metadata" src={url} className="aspect-video w-full bg-black object-contain" aria-label={`Preview ${file.name}`} />
+      <p className="truncate px-2 py-1 text-[11px] text-muted-foreground">Preview before sending · {file.name}</p>
+    </div>
+  );
+}
