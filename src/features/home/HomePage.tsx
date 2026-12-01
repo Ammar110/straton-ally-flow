@@ -121,9 +121,10 @@ export default function HomePage() {
     [tasks.data],
   );
   const overdue = openTasks.filter((t) => t.due_date && differenceInCalendarDays(parseISO(t.due_date), new Date()) < 0).length;
-  const unreadChannels = (channels.data ?? []).filter((c) => !c.muted && c.unread_count > 0).sort((a, b) => b.mention_count - a.mention_count || b.last_message_at.localeCompare(a.last_message_at));
+  const listedChannels = (channels.data ?? []).filter((c) => !c.hidden);
+  const unreadChannels = listedChannels.filter((c) => !c.muted && c.unread_count > 0).sort((a, b) => b.mention_count - a.mention_count || b.last_message_at.localeCompare(a.last_message_at));
   const unread = unreadChannels.reduce((n, c) => n + c.unread_count, 0);
-  const mentions = (channels.data ?? []).reduce((n, c) => n + c.mention_count, 0);
+  const mentions = listedChannels.reduce((n, c) => n + c.mention_count, 0);
   const state = clockState(clock.data);
 
   return (

@@ -42,12 +42,12 @@ export function LinkPreviewCard({ url, token }: { url: string; token?: string })
   });
   const data = preview.data;
 
-  return <a ref={cardRef} href={url} target="_blank" rel="noreferrer noopener" referrerPolicy="no-referrer" className="group mt-2 flex max-w-[540px] overflow-hidden rounded-lg border border-border bg-card text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Open ${data?.title ?? host}`}>
-    <span className="flex min-w-0 flex-1 flex-col justify-center gap-1 border-l-[3px] border-primary/50 px-3 py-3 sm:px-4">
+  return <a ref={cardRef} href={url} target="_blank" rel="noreferrer noopener" referrerPolicy="no-referrer" className="group mt-2 flex max-w-[540px] overflow-hidden rounded-lg border border-border bg-card text-left transition-colors hover:border-primary/40 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Open ${data?.title ?? host}`}>
+    <span className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-3 py-3">
       <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"><Globe2 className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{data?.siteName || host}</span></span>
       <span className="line-clamp-2 text-[13px] font-semibold leading-snug text-foreground group-hover:text-primary">{data?.title || host}</span>
       {data?.description ? <span className="line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">{data.description}</span> : preview.isPending && visible ? <span className="text-[11px] text-muted-foreground">Loading preview…</span> : null}
-      <span className="mt-1 flex items-center gap-1 truncate text-[11px] text-primary/80"><span className="truncate">{url}</span><ExternalLink className="h-3 w-3 shrink-0" /></span>
+      <span className="mt-1 flex items-center gap-1 truncate text-[11px] text-muted-foreground"><span className="truncate">{url}</span><ExternalLink className="h-3 w-3 shrink-0" /></span>
     </span>
     {data?.image && !imageFailed ? <img src={data.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setImageFailed(true)} className="hidden h-28 w-28 shrink-0 object-cover sm:block" /> : null}
   </a>;

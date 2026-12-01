@@ -321,7 +321,7 @@ export function AppShell() {
             aria-label="Resize chat list"
             title="Drag to resize; double-click to reset"
             onDoubleClick={() => chatSidebarRef.current?.resize(chatDefaultSize)}
-            className="w-1 bg-sidebar-border after:w-3 hover:bg-primary/60 data-[resize-handle-active]:bg-primary"
+            className="bg-sidebar-border after:w-3 hover:bg-primary/60 data-[resize-handle-active]:bg-primary [&>div]:opacity-0 [&>div]:transition-opacity hover:[&>div]:opacity-100 focus-visible:[&>div]:opacity-100 data-[resize-handle-active]:[&>div]:opacity-100"
           />
           <ResizablePanel id="chat-content" order={2} minSize={100 - chatMaxSize}>
             {page}
