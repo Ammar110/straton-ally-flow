@@ -92,7 +92,7 @@ export function PeoplePicker({
                 aria-pressed={active}
                 className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-muted/60"
               >
-                <PersonAvatar person={person} className="h-6 w-6 rounded" />
+                <PersonAvatar tinted person={person} className="h-6 w-6 rounded" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium">{person.full_name}</span>
                   <span className="block truncate text-[11px] text-muted-foreground">{person.designation ?? person.email}</span>
@@ -491,7 +491,7 @@ export function SearchMessagesDialog({ open, onOpenChange }: { open: boolean; on
         <div className="max-h-[55vh] overflow-y-auto p-1.5">
           {conversationMatches.length > 0 ? (
             <div className="mb-2">
-              <p className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Conversations</p>
+              <p className="px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground">Conversations</p>
               {conversationMatches.map((channel) => {
                 const label = channelLabel(channel, byId, user?.id);
                 const others = (channel.dm_user_ids ?? []).filter((id) => id !== user?.id);
@@ -503,7 +503,7 @@ export function SearchMessagesDialog({ open, onOpenChange }: { open: boolean; on
                     className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-muted/60"
                   >
                     {others.length === 1
-                      ? <PersonAvatar person={byId.get(others[0])} className="h-7 w-7 rounded" />
+                      ? <PersonAvatar tinted person={byId.get(others[0])} className="h-7 w-7 rounded" />
                       : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted"><Users className="h-4 w-4 text-muted-foreground" /></span>}
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label}</span>
                     {isReadOnlyDm(channel, byId, user?.id) ? <span className="shrink-0 text-[11px] text-muted-foreground">Read-only</span> : null}
@@ -520,7 +520,7 @@ export function SearchMessagesDialog({ open, onOpenChange }: { open: boolean; on
             <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">No messages found.</p>
           ) : data.length > 0 ? (
             <>
-              <p className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Messages</p>
+              <p className="px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground">Messages</p>
               {data.map((hit) => {
                 const author = hit.user_id ? byId.get(hit.user_id) : undefined;
                 const where = hit.channel_kind === 'dm' ? 'Direct message' : `#${hit.channel_name}`;
@@ -536,7 +536,7 @@ export function SearchMessagesDialog({ open, onOpenChange }: { open: boolean; on
                     }}
                     className={cn('flex w-full gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-muted/60')}
                   >
-                    <PersonAvatar person={author} className="h-7 w-7" />
+                    <PersonAvatar tinted person={author} className="h-7 w-7" />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2 text-[12px]">
                         <span className="font-semibold">{author?.full_name ?? 'Someone'}</span>

@@ -42,9 +42,9 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   if (message.author_kind === 'system' && message.metadata?.event === 'user_joined_flow') {
     const savedName = message.metadata.subject_name;
     const name = (message.user_id ? byId.get(message.user_id)?.full_name : undefined) ?? (typeof savedName === 'string' ? savedName : 'A teammate');
-    return <div id={`m-${message.id}`} role="note" className="mx-4 my-2 flex items-center gap-3 rounded-lg border border-primary/15 bg-primary/[0.04] px-3 py-2.5">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><UserRoundPlus className="h-[18px] w-[18px]" aria-hidden /></span>
-      <div className="min-w-0 flex-1"><p className="text-[13px] text-foreground"><span className="font-semibold">{name}</span> joined Flow</p><p className="text-[11px] text-muted-foreground">You can message each other here.</p></div>
+    return <div id={`m-${message.id}`} role="note" className="flex items-start gap-3 px-4 py-2">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><UserRoundPlus className="h-4 w-4" aria-hidden /></span>
+      <div className="min-w-0 flex-1"><p className="text-[13px] leading-5 text-foreground"><span className="font-medium">{name}</span> joined Flow</p><p className="text-[12px] text-muted-foreground">You can message each other here.</p></div>
       <time className="shrink-0 self-start text-[11px] text-muted-foreground" dateTime={message.created_at}>{timeLabel(message.created_at)}</time>
     </div>;
   }
@@ -120,8 +120,10 @@ function RegularMessageItem({
   return (
     <div
       id={`m-${message.id}`}
+      // Focusable by tap or click, so touch screens can open the actions without showing them on every row.
+      tabIndex={-1}
       className={cn(
-        'group relative flex gap-3 px-4 transition-colors hover:bg-muted/40',
+        'group relative flex gap-3 px-4 outline-none transition-colors hover:bg-muted/40',
         compact ? 'py-0.5' : 'pb-0.5 pt-2',
         (menuOpen || editing) && 'bg-muted/40',
         highlighted && 'bg-primary/5',
@@ -134,7 +136,7 @@ function RegularMessageItem({
             {timeLabel(message.created_at).replace(/ [AP]M$/, '')}
           </span>
         ) : (
-          <PersonAvatar person={author} assistant={isAssistant} />
+          <PersonAvatar tinted person={author} assistant={isAssistant} />
         )}
       </div>
 
@@ -143,7 +145,7 @@ function RegularMessageItem({
           <div className="flex items-baseline gap-2">
             <span className="text-[14px] font-semibold leading-5">{authorName}</span>
             {isAssistant ? (
-              <span className="rounded bg-primary/10 px-1 text-[10px] font-medium uppercase tracking-wide text-primary">AI</span>
+              <span className="text-[12px] text-muted-foreground">AI</span>
             ) : null}
             <time className="text-[11px] text-muted-foreground" dateTime={message.created_at}>
               {timeLabel(message.created_at)}
@@ -203,7 +205,7 @@ function RegularMessageItem({
                     disabled={!canReact}
                     aria-pressed={group.mine}
                     className={cn(
-                      'flex h-6 items-center gap-1 rounded-full border px-2 text-[12px] transition-colors',
+                      'flex h-6 items-center gap-1 rounded-md border px-2 text-[12px] transition-colors',
                       group.mine ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-background hover:border-foreground/20',
                     )}
                   >
@@ -223,7 +225,7 @@ function RegularMessageItem({
           <button
             type="button"
             onClick={() => onOpenThread(message)}
-            className="mt-1 flex items-center gap-1.5 rounded-md py-0.5 pr-2 text-[12px] font-medium text-primary hover:underline"
+            className="-ml-2 mt-1 flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-primary outline-none transition-colors hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <MessageSquareText className="h-3.5 w-3.5" aria-hidden />
             {message.reply_count} {message.reply_count === 1 ? 'reply' : 'replies'}
@@ -244,7 +246,7 @@ function RegularMessageItem({
       {!editing && !deleted && !message.pending ? (
         <div
           className={cn(
-            'absolute -top-3 right-14 z-10 flex items-center rounded-md border border-border bg-popover p-0.5 shadow-sm sm:hidden sm:group-hover:flex sm:group-focus-within:flex',
+            'absolute -top-3 right-14 z-10 hidden items-center rounded-lg border border-border bg-popover p-0.5 shadow-soft group-focus-within:flex group-hover:flex',
             menuOpen && 'flex',
           )}
         >

@@ -144,9 +144,9 @@ export function ChannelResourceBar({
   return (
     <>
       <div
-        className="flex h-12 shrink-0 items-stretch gap-2 border-b border-border bg-card/70 pl-3 pr-4 sm:pl-4"
+        className="flex h-10 shrink-0 items-stretch gap-2 border-b border-border pl-2 pr-4"
       >
-        <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto" role="tablist" aria-label="Conversation tabs">
+        <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]" role="tablist" aria-label="Conversation tabs">
           <TabButton
             selected={active === "messages"}
             onClick={() => onActiveChange("messages")}
@@ -177,7 +177,7 @@ export function ChannelResourceBar({
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="my-2 flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/35 hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="my-1.5 flex shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label="Add tab"
               >
                 <Plus className="h-4 w-4" />
@@ -200,7 +200,7 @@ export function ChannelResourceBar({
                 <span className="flex flex-col"><span className="text-[13px] font-medium">Customize tabs</span><span className="text-[11px] text-muted-foreground">Reorder or hide resources</span></span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <p className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground">
                 More tools
               </p>
               <DropdownMenuItem aria-label="List" className="gap-2.5 rounded-md px-2.5 py-2" onSelect={() => setCreating("list")}>
@@ -258,10 +258,10 @@ function TabButton({
       aria-selected={selected}
       onClick={onClick}
       className={cn(
-        "relative my-1 flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-md px-3 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "relative flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         selected
-          ? "bg-primary/10 text-primary after:absolute after:inset-x-0 after:bottom-[-4px] after:h-0.5 after:rounded-full after:bg-primary"
-          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+          ? "text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-primary"
+          : "text-muted-foreground hover:text-foreground",
       )}
     >
       <Icon className="h-3.5 w-3.5" />
@@ -305,7 +305,7 @@ export function ChannelResourceView({
             })()}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold uppercase tracking-[.16em] text-muted-foreground">
+            <p className="text-[12px] font-medium text-muted-foreground">
               {kindNames[tab.kind]}
             </p>
             <h3 className="truncate text-[20px] font-semibold tracking-tight">
@@ -979,7 +979,7 @@ function LinkView({ tab }: { tab: ChannelTab }) {
   const url = tab.url && isWebUrl(tab.url) ? tab.url : null;
   return (
     <div className="rounded-xl border border-border bg-card p-6">
-      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+      <p className="mb-2 text-[12px] font-medium text-muted-foreground">
         Saved link
       </p>
       <p className="mb-5 break-all text-sm text-muted-foreground">{url ?? "This link is unavailable."}</p>
@@ -1187,7 +1187,7 @@ function FilesAndLinks({
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
       <div className="mx-auto max-w-5xl">
         <div className="mb-6">
-          <p className="text-[11px] font-semibold uppercase tracking-[.16em] text-muted-foreground">
+          <p className="text-[12px] font-medium text-muted-foreground">
             Conversation library
           </p>
           <h3 className="text-xl font-semibold">Files & links</h3>
@@ -1444,7 +1444,7 @@ function ListView({
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[670px] text-left text-sm">
-          <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
+          <thead className="border-b border-border bg-muted/30 text-[12px] text-muted-foreground">
             <tr>
               <th className="w-12 px-4 py-3">Done</th>
               <th className="px-3 py-3">Item</th>
@@ -1735,7 +1735,7 @@ function WorkflowView({
   return (
     <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
       <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-        <p className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <p className="mb-4 text-[12px] font-medium text-muted-foreground">
           How it works
         </p>
         <div className="space-y-4">
@@ -1771,7 +1771,7 @@ function WorkflowView({
         </div>
       </div>
       <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-        <p className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <p className="mb-4 text-[12px] font-medium text-muted-foreground">
           Run workflow
         </p>
         {tab.workflow_trigger === "manual" ? (

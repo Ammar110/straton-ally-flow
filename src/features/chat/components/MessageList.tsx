@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Hash, Loader2 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useChannelMessages } from '../api';
@@ -60,6 +60,19 @@ export function MessageList({
 
   useSeenMarker({ messages, endRef, rootRef: scrollRef, meId: user?.id, enabled: isMember });
 
+  // One section per day, so its label can stay in view while you scroll through that day.
+  const days = useMemo(() => {
+    const sections: { key: string; day: string; start: number; messages: ChatMessage[] }[] = [];
+    messages.forEach((message, index) => {
+      const day = new Date(message.created_at).toDateString();
+      const current = sections[sections.length - 1];
+      if (current?.day === day) current.messages.push(message);
+      // The day alone keeps a section mounted when older messages load above it.
+      else sections.push({ key: sections.some((section) => section.day === day) ? `${day}-${message.id}` : day, day, start: index, messages: [message] });
+    });
+    return sections;
+  }, [messages]);
+
   const firstUnreadId = useMemo(() => {
     if (!lastReadAt) return undefined;
     return messages.find((m) => m.created_at > lastReadAt && m.user_id !== user?.id && !m.pending)?.id;
@@ -91,10 +104,10 @@ export function MessageList({
       <div className="flex flex-1 flex-col justify-end gap-4 p-4" aria-busy="true">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="flex gap-3">
-            <div className="h-8 w-8 animate-pulse rounded-md bg-muted" />
+            <div className="h-8 w-8 rounded-md bg-muted motion-safe:animate-pulse" />
             <div className="flex-1 space-y-2">
-              <div className="h-3 w-32 animate-pulse rounded bg-muted" />
-              <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />
+              <div className="h-3 w-32 rounded bg-muted motion-safe:animate-pulse" />
+              <div className="h-3 w-2/3 rounded bg-muted motion-safe:animate-pulse" />
             </div>
           </div>
         ))}
@@ -122,51 +135,50 @@ export function MessageList({
           </div>
         ) : (
           <div className="px-4 pb-4 pt-10">
-            <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-              <Hash className="h-5 w-5" aria-hidden />
-            </span>
+            {channelTitle.startsWith('#') ? (
+              <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <Hash className="h-5 w-5" aria-hidden />
+              </span>
+            ) : null}
             <h2 className="text-[18px] font-semibold">{channelTitle}</h2>
             <p className="mt-1 text-[13px] text-muted-foreground">{intro}</p>
           </div>
         )}
 
-        {messages.map((message, index) => {
-          const prev = messages[index - 1];
-          const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(message.created_at).toDateString();
-          const isFirstUnread = message.id === firstUnreadId;
-          const receipt = messageReceipt(message, readers, oneToOne, user?.id);
-          return (
-            <Fragment key={message.id}>
-              {newDay ? (
-                <div className="relative my-3 flex items-center px-4" role="separator">
-                  <div className="h-px flex-1 bg-border" />
-                  <span className="mx-3 rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                    {dayLabel(message.created_at)}
-                  </span>
-                  <div className="h-px flex-1 bg-border" />
+        {days.map(({ key, start, messages: dayMessages }) => (
+          <section key={key} aria-label={dayLabel(dayMessages[0].created_at)}>
+            <div className="pointer-events-none sticky top-0 z-[5] flex justify-center py-2" role="separator">
+              <span className="rounded-md border border-border bg-background px-2 py-0.5 text-[12px] text-muted-foreground">{dayLabel(dayMessages[0].created_at)}</span>
+            </div>
+            {dayMessages.map((message, offset) => {
+              const prev = messages[start + offset - 1];
+              const isFirstUnread = message.id === firstUnreadId;
+              const receipt = messageReceipt(message, readers, oneToOne, user?.id);
+              return (
+                <div key={message.id}>
+                  {isFirstUnread ? (
+                    <div className="my-1 flex items-center gap-2 px-4" role="separator" aria-label="New messages">
+                      <div className="h-px flex-1 bg-primary/40" />
+                      <span className="text-[12px] font-medium text-primary">New</span>
+                    </div>
+                  ) : null}
+                  <MessageItem
+                    message={message}
+                    compact={offset > 0 && !isFirstUnread && shouldGroup(prev, message)}
+                    byId={byId}
+                    people={people}
+                    canReact={canReact}
+                    readOnly={readOnly}
+                    onOpenThread={onOpenThread}
+                    highlighted={message.id === highlightId}
+                    delivery={receipt.delivery}
+                    views={receipt.views}
+                  />
                 </div>
-              ) : null}
-              {isFirstUnread ? (
-                <div className="my-1 flex items-center px-4" role="separator" aria-label="New messages">
-                  <div className="h-px flex-1 bg-destructive/50" />
-                  <span className="ml-2 text-[11px] font-semibold uppercase tracking-wide text-destructive">New</span>
-                </div>
-              ) : null}
-              <MessageItem
-                message={message}
-                compact={!newDay && !isFirstUnread && shouldGroup(prev, message)}
-                byId={byId}
-                people={people}
-                canReact={canReact}
-                readOnly={readOnly}
-                onOpenThread={onOpenThread}
-                highlighted={message.id === highlightId}
-                delivery={receipt.delivery}
-                views={receipt.views}
-              />
-            </Fragment>
-          );
-        })}
+              );
+            })}
+          </section>
+        ))}
         <div ref={endRef} aria-hidden />
       </div>
     </div>

@@ -89,7 +89,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [mentionIndex, setMentionIndex] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [sending, setSending] = useState(false);
-  const [showToolbar, setShowToolbar] = useState(!compact);
+  const [showToolbar, setShowToolbar] = useState(() => !compact && !parentId && window.innerWidth >= 640);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -417,7 +417,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   return (
     <div
       className={cn(
-        'relative rounded-lg border border-border bg-card transition-colors focus-within:border-ring/60',
+        'relative rounded-lg border border-border bg-card shadow-soft transition-colors focus-within:border-ring/60',
         dragging && 'border-primary bg-primary/5',
       )}
       onDragOver={(e) => {
@@ -450,7 +450,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 index === mentionIndex && 'bg-accent text-accent-foreground',
               )}
             >
-              <PersonAvatar person={person} assistant={person.user_id === ASSISTANT_PERSON.user_id} className="h-5 w-5 rounded" />
+              <PersonAvatar tinted person={person} assistant={person.user_id === ASSISTANT_PERSON.user_id} className="h-5 w-5 rounded" />
               <span className="truncate font-medium">{person.full_name}</span>
               <span className="ml-auto truncate text-[11px] text-muted-foreground">{person.designation}</span>
             </button>
@@ -459,7 +459,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       ) : null}
 
       {showToolbar ? (
-        <div role="toolbar" aria-label="Message formatting" className="flex items-center gap-0.5 overflow-x-auto border-b border-border/70 px-1.5 py-1">
+        <div role="toolbar" aria-label="Message formatting" className="flex items-center gap-0.5 overflow-x-auto border-b border-border/70 px-1.5 py-1 [scrollbar-width:none]">
           <ComposerIconButton label="Bold (Ctrl+B)" onClick={() => applyFormat('bold')}><Bold className="h-4 w-4" /></ComposerIconButton>
           <ComposerIconButton label="Italic (Ctrl+I)" onClick={() => applyFormat('italic')}><Italic className="h-4 w-4" /></ComposerIconButton>
           <ComposerIconButton label="Underline (Ctrl+U)" onClick={() => applyFormat('underline')}><Underline className="h-4 w-4" /></ComposerIconButton>
@@ -687,7 +687,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </label>
           <button type="button" onClick={() => void schedule()} disabled={!text.trim() || files.length > 0 || Boolean(recording) || scheduleMessage.isPending} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{scheduleMessage.isPending ? 'Scheduling…' : 'Schedule current message'}</button>
           <div className="border-t border-border pt-3">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Scheduled in this conversation</p>
+            <p className="mb-2 text-[12px] font-medium text-muted-foreground">Scheduled in this conversation</p>
             {scheduled.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : scheduled.data?.length ? (
               <div className="max-h-48 space-y-2 overflow-y-auto">
                 {scheduled.data.map((message) => <div key={message.id} className="flex items-start gap-2 rounded-md border border-border p-2 text-sm">

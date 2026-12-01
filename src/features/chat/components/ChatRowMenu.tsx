@@ -15,7 +15,7 @@ export function ChatRowMenu({ channel, label, active }: { channel: ChannelSummar
   const setHidden = useSetChatHidden();
 
   const update = (patch: { starred?: boolean; muted?: boolean }) =>
-    updateMembership.mutate({ channelId: channel.id, patch }, { onError: () => toast.error('Could not update this chat') });
+    void updateMembership.mutateAsync({ channelId: channel.id, patch }).catch(() => toast.error('Could not update this chat'));
 
   const remove = async () => {
     // Leave the conversation first: opening a removed chat puts it back on the list.
@@ -46,7 +46,7 @@ export function ChatRowMenu({ channel, label, active }: { channel: ChannelSummar
           <MoreHorizontal className="h-4 w-4" aria-hidden />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-52">
+      <DropdownMenuContent align="start" collisionPadding={8} className="w-52">
         <DropdownMenuItem onSelect={() => update({ starred: !channel.starred })}>
           <Star className={cn('mr-2 h-4 w-4', channel.starred && 'fill-amber-400 text-amber-400')} aria-hidden />
           {channel.starred ? 'Unstar' : 'Star'}

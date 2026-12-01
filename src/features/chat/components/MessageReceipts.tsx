@@ -73,6 +73,7 @@ function DetailsPopover({ label, trigger, className, children }: { label: string
       <PopoverContent
         side="top"
         align="end"
+        collisionPadding={8}
         className="w-auto min-w-40 max-w-[min(18rem,calc(100vw-2rem))] p-0"
         // Hovering must not pull focus out of the composer.
         onOpenAutoFocus={(event) => { if (byHover) event.preventDefault(); }}
@@ -150,7 +151,7 @@ function ViewerList({ messageId, views, label, byId, meId, open }: { messageId: 
             const person = byId.get(viewer.user_id);
             return (
               <li key={viewer.user_id} className="flex items-center gap-2 px-3 py-1.5">
-                <PersonAvatar person={person} className="h-6 w-6 rounded" />
+                <PersonAvatar tinted person={person} className="h-6 w-6 rounded" />
                 <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{viewer.user_id === meId ? 'You' : person?.full_name ?? 'Former member'}</span>
                 <time dateTime={viewer.seen_at} className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{seenLabel(viewer.seen_at)}</time>
               </li>
