@@ -10,10 +10,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCreateTask } from '@/features/projects/api';
 import { chatKeys, useDeleteMessage, useEditMessage, useFileLink, useToggleReaction } from '../api';
-import { formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '../format';
+import { dayLabel, formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '../format';
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
+import { StatusEmoji } from '../presence';
 import { extractPreviewUrls } from '../link-preview';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { DeliveryTicks, ViewCount } from './MessageReceipts';
@@ -66,6 +67,8 @@ function RegularMessageItem({
   const { user, session } = useAuth();
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [reactOpen, setReactOpen] = useState(false);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [forwardOpen, setForwardOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
   const navigate = useNavigate();
@@ -125,7 +128,7 @@ function RegularMessageItem({
       className={cn(
         'group relative flex gap-3 px-4 outline-none transition-colors hover:bg-muted/40',
         compact ? 'py-0.5' : 'pb-0.5 pt-2',
-        (menuOpen || editing) && 'bg-muted/40',
+        (menuOpen || reactOpen || editing) && 'bg-muted/40',
         highlighted && 'bg-primary/5',
         message.pending && 'opacity-60',
       )}
@@ -136,7 +139,7 @@ function RegularMessageItem({
             {timeLabel(message.created_at).replace(/ [AP]M$/, '')}
           </span>
         ) : (
-          <PersonAvatar tinted person={author} assistant={isAssistant} />
+          <PersonAvatar tinted person={author} assistant={isAssistant} presence={message.author_kind === 'user'} />
         )}
       </div>
 
@@ -144,6 +147,7 @@ function RegularMessageItem({
         {!compact ? (
           <div className="flex items-baseline gap-2">
             <span className="text-[14px] font-semibold leading-5">{authorName}</span>
+            {message.author_kind === 'user' ? <StatusEmoji userId={message.user_id} className="self-center" /> : null}
             {isAssistant ? (
               <span className="text-[12px] text-muted-foreground">AI</span>
             ) : null}
@@ -188,10 +192,19 @@ function RegularMessageItem({
 
         {!deleted && message.message_attachments.length > 0 ? (
           <div className="mt-1.5 flex flex-wrap gap-2">
-            {message.message_attachments.map((file) => (
-              <AttachmentView key={file.id} file={file} />
+            {message.message_attachments.map((file, index) => (
+              <AttachmentView key={file.id} file={file} onPreview={() => setPreviewIndex(index)} />
             ))}
           </div>
+        ) : null}
+        {previewIndex !== null ? (
+          <ChatFilePreview
+            files={message.message_attachments}
+            startIndex={previewIndex}
+            author={<PersonAvatar person={author} assistant={isAssistant} className="h-9 w-9" />}
+            caption={`${authorName}, ${dayLabel(message.created_at)} ${timeLabel(message.created_at)}`}
+            onClose={() => setPreviewIndex(null)}
+          />
         ) : null}
 
         {reactionGroups.length > 0 ? (
@@ -246,24 +259,29 @@ function RegularMessageItem({
       {!editing && !deleted && !message.pending ? (
         <div
           className={cn(
-            'absolute -top-3 right-14 z-10 hidden items-center rounded-lg border border-border bg-popover p-0.5 shadow-soft group-focus-within:flex group-hover:flex',
-            menuOpen && 'flex',
+            'absolute -top-3 right-14 z-10 flex items-center rounded-lg border border-border bg-popover p-0.5 shadow-soft',
+            // While one of its popups is open it must stay, wherever the pointer is: the popup is
+            // placed next to its button, and without a place it would jump to the corner of the page.
+            !menuOpen && !reactOpen && 'hidden group-hover:flex group-focus-within:flex sm:hidden sm:group-hover:flex sm:group-focus-within:flex',
           )}
         >
           {canReact ? (
-            <Popover>
+            <Popover open={reactOpen} onOpenChange={setReactOpen}>
               <PopoverTrigger asChild>
                 <ActionButton label="Add reaction">
                   <SmilePlus className="h-4 w-4" />
                 </ActionButton>
               </PopoverTrigger>
-              <PopoverContent side="top" align="end" className="w-auto p-1.5">
+              <PopoverContent side="top" align="end" collisionPadding={8} className="w-auto p-1.5">
                 <div className="grid grid-cols-6 gap-0.5">
                   {QUICK_EMOJI.map((emoji) => (
                     <button
                       key={emoji}
                       type="button"
-                      onClick={() => react(emoji)}
+                      onClick={() => {
+                        react(emoji);
+                        setReactOpen(false);
+                      }}
                       className="flex h-8 w-8 items-center justify-center rounded text-lg hover:bg-muted"
                       aria-label={`React with ${emoji}`}
                     >
@@ -348,22 +366,21 @@ const ActionButton = forwardRef<HTMLButtonElement, { label: string } & Component
 );
 ActionButton.displayName = 'ActionButton';
 
-function AttachmentView({ file }: { file: Attachment }) {
+function AttachmentView({ file, onPreview }: { file: Attachment; onPreview: () => void }) {
   const { data: link, isSuccess, isError } = useFileLink(file.storage_path);
   const [broken, setBroken] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const url = link?.url;
   const unavailable = isError || (isSuccess && !link);
   const isImage = file.mime_type?.startsWith('image/') && file.mime_type !== 'image/svg+xml';
   if (isImage && !broken && !unavailable) {
     return (
-      <><button type="button" onClick={() => setPreviewOpen(true)} className="block overflow-hidden rounded-md border border-border bg-muted text-left" aria-label={`Preview ${file.file_name}`}>
+      <button type="button" onClick={onPreview} className="block cursor-zoom-in overflow-hidden rounded-md border border-border bg-muted text-left" aria-label={`Preview ${file.file_name}`}>
         {url ? (
           <img src={url} alt={file.file_name} loading="lazy" onError={() => setBroken(true)} className="max-h-64 max-w-[360px] object-contain" />
         ) : (
           <div className="h-32 w-48 animate-pulse" />
         )}
-      </button>{previewOpen ? <ChatFilePreview file={file} onClose={() => setPreviewOpen(false)} /> : null}</>
+      </button>
     );
   }
   if (file.mime_type?.startsWith('audio/') && !broken && !unavailable) {
@@ -383,10 +400,11 @@ function AttachmentView({ file }: { file: Attachment }) {
     );
   }
   return (
-    <><button
+    <button
       type="button"
-      onClick={() => setPreviewOpen(true)}
-      className="flex w-64 items-center gap-2.5 rounded-md border border-border bg-card px-3 py-2 hover:bg-muted/50"
+      onClick={onPreview}
+      aria-label={`Preview ${file.file_name}`}
+      className="flex w-64 items-center gap-2.5 rounded-md border border-border bg-card px-3 py-2 text-left hover:bg-muted/50"
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-primary/10 text-primary">
         <FileText className="h-4 w-4" aria-hidden />
@@ -395,7 +413,7 @@ function AttachmentView({ file }: { file: Attachment }) {
         <span className="block truncate text-[13px] font-medium">{file.file_name}</span>
         <span className="block text-[11px] text-muted-foreground">{unavailable ? 'Not available right now' : formatBytes(file.size_bytes)}</span>
       </span>
-    </button>{previewOpen ? <ChatFilePreview file={file} onClose={() => setPreviewOpen(false)} /> : null}</>
+    </button>
   );
 }
 

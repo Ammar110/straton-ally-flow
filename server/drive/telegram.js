@@ -219,40 +219,40 @@ export function createTelegram(config, { createClient = newTelegramClient, conne
   }
 
   /**
-   * Document metadata from Saved Messages, newest first. The importer applies
-   * the old app's filename signature before storing anything.
+   * Everything with a file in Saved Messages, newest first, page by page:
+   * documents, videos, audio and photos. Telegram's search by kind would miss some.
    */
-  async function legacyDocuments(maxMessages = 20_000) {
+  async function* savedMessages() {
     const { selfId } = await ready();
-    const messages = [];
     let offsetId = 0;
-    let scanned = 0;
-    while (scanned < maxMessages) {
+    for (;;) {
       const result = await call({
-        _: 'messages.search', peer: { _: 'inputPeerSelf' }, q: '', filter: { _: 'inputMessagesFilterDocument' },
-        minDate: 0, maxDate: 0, offsetId, addOffset: 0, limit: Math.min(100, maxMessages - scanned), maxId: 0, minId: 0, hash: Long.ZERO,
+        _: 'messages.getHistory', peer: { _: 'inputPeerSelf' }, offsetId, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: Long.ZERO,
       });
       const page = result.messages ?? [];
-      const regular = page.filter((m) => m._ === 'message' && m.peerId?._ === 'peerUser' && m.peerId.userId === selfId);
-      scanned += page.length;
-      for (const message of regular) {
-        const document = message.media?._ === 'messageMediaDocument' && message.media.document?._ === 'document' ? message.media.document : null;
-        const storedName = document?.attributes?.find((a) => a._ === 'documentAttributeFilename')?.fileName;
-        if (!document || !storedName) continue;
-        messages.push({
-          messageId: message.id,
-          caption: message.message,
-          storedName,
-          size: Number(document.size),
-          mimeType: document.mimeType || null,
-          createdAt: new Date(Number(message.date) * 1000).toISOString(),
+      const ids = page.map((m) => m.id).filter(Number.isSafeInteger);
+      if (ids.length === 0) return;
+      yield page
+        .filter((m) => m._ === 'message' && m.peerId?._ === 'peerUser' && m.peerId.userId === selfId)
+        .flatMap((m) => {
+          const location = locationOfMessage(m);
+          if (!location) return [];
+          const document = m.media.document;
+          return [{
+            messageId: m.id,
+            caption: m.message ?? '',
+            storedName: document?.attributes?.find((a) => a._ === 'documentAttributeFilename')?.fileName ?? null,
+            size: location.size,
+            mimeType: document?.mimeType || null,
+            photo: location.compressedPhoto,
+            forwarded: Boolean(m.fwdFrom),
+            createdAt: new Date(Number(m.date) * 1000).toISOString(),
+          }];
         });
-      }
-      const next = Math.min(...page.map((m) => m.id).filter(Number.isSafeInteger));
-      if (page.length < 100 || !Number.isSafeInteger(next) || next < 1 || next === offsetId) break;
+      const next = Math.min(...ids);
+      if (next === offsetId || next <= 1) return;
       offsetId = next;
     }
-    return { messages, scanned, truncated: scanned >= maxMessages };
   }
 
   /**
@@ -317,7 +317,7 @@ export function createTelegram(config, { createClient = newTelegramClient, conne
     sendPart,
     sendDocument,
     deleteMessage,
-    legacyDocuments,
+    savedMessages,
     read,
     /** The largest file the account can store. */
     async maxBytes() {

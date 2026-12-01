@@ -74,6 +74,7 @@ import {
 } from '@/lib/work';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
+import { ChatFilePreview } from '@/features/chat/components/ChatFilePreview';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -2178,13 +2179,22 @@ function ChatAttachmentPreview({ attachment }: { attachment: WorkChatAttachment 
   const isImage = attachment.type.startsWith('image/');
   const previewUrl = attachment.url || attachment.download_url || '';
   const downloadUrl = attachment.download_url || attachment.url || '';
+  const [preview, setPreview] = useState(false);
+  const link = { data: { url: previewUrl, download: downloadUrl, type: attachment.type }, isLoading: false, error: null };
 
   return (
     <div className="overflow-hidden rounded-md border bg-background">
+      {preview ? (
+        <ChatFilePreview
+          file={{ file_name: attachment.name, mime_type: attachment.type, size_bytes: attachment.size, storage_path: previewUrl }}
+          useLink={() => link}
+          onClose={() => setPreview(false)}
+        />
+      ) : null}
       {isImage && previewUrl ? (
-        <a href={previewUrl} target="_blank" rel="noreferrer">
+        <button type="button" onClick={() => setPreview(true)} aria-label={`Preview ${attachment.name}`} className="block w-full cursor-zoom-in">
           <img src={previewUrl} alt={attachment.name} className="h-36 w-full object-cover" />
-        </a>
+        </button>
       ) : isImage ? (
         <div className="flex h-36 items-center justify-center bg-muted text-xs text-muted-foreground">
           Image preview unavailable

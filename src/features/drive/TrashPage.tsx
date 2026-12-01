@@ -46,7 +46,7 @@ export default function DriveTrashPage() {
             onClick={() => {
               if (!confirm(`Permanently remove everything in ${drive?.name ?? 'this drive'} trash? This cannot be undone.`)) return;
               emptyTrash.mutate(undefined, {
-                onSuccess: ({ queued }) => toast.success(queued > 0 ? `${queued} items permanently removed` : 'The trash is already empty'),
+                onSuccess: ({ queued }) => toast.success(queued > 0 ? `${queued} ${queued === 1 ? 'item is' : 'items are'} being removed permanently` : 'The trash is already empty'),
                 onError: (error) => toast.error(errorText(error)),
               });
             }}

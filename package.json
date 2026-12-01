@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "start": "node server.js",
-    "test": "vitest run && node --test server/chat-socket.test.js server/link-preview.test.js server/chat-huddle.test.js",
+    "test": "vitest run && node --test server/chat-socket.test.js server/chat-presence.test.js server/link-preview.test.js server/chat-jam.test.js",
     "test:watch": "vitest",
     "drive:login": "node scripts/drive-login.mjs",
     "drive:check": "node scripts/drive-check.mjs",

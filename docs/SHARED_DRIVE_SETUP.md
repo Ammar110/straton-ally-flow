@@ -23,7 +23,7 @@ Then run `drive_checks.sql`, `storage_checks.sql`, `drive_settings_checks.sql` a
 They roll themselves back, but never run them on production.
 
 Then apply all five to production, before deploying the new version. The current version keeps working with them.
-All can be run again safely. (The first was briefly named `20261130000001_drive.sql`, a number another migration already used.)
+Apply each one once, in order. The first two refuse to run on top of the later ones, which replace parts of them. (The first was briefly named `20261130000001_drive.sql`, a number another migration already used.)
 
 ## 2. Connect Telegram
 
@@ -84,11 +84,23 @@ It uploads, downloads, compares and deletes a random file, and prints the speed.
 
 ## 5. Import the old TelegramDrive
 
-**From Saved Messages in Flow (no database file needed):**
+**In Flow, the usual way:**
 
-Once Telegram is connected, an admin can open **Drive, Storage connection** and click **Find old files**. Flow scans Saved Messages for documents carrying the old TelegramDrive filename signature and places them into **Company drive → Old drive** without duplicates. Folders, notes, and compressed photos still require the SQLite database import below; running the CLI import afterwards moves files still in **Old drive** into their original folders.
+1. Connect the Telegram account the old drive used.
+2. As an admin, open **Drive, Storage connection, Files from the previous drive**.
+3. Optional but recommended: choose `telegram_drive.db` from the old server (`/app/data`). With it, folders, notes, uploader names
+   and photos are kept. Flow reads it once in a temporary file and deletes it. It never reads the old app's tokens or API hash.
+4. Press **Find old files**. Flow looks through Saved Messages for documents, videos, audio and photos, and shows what it found.
+   Nothing is changed yet.
+5. Choose the drive and press **Import**. Everything goes into its folder "Old drive". Nothing is imported twice, and adding the
+   database later puts files that are still in "Old drive" into their real folders.
 
-**Full database import (folders, notes, compressed photos, and user mapping):**
+Without the database, files are recognized by the temporary names the old app gave them. Compressed photos have no such name,
+only a caption that looks like a file name: look at the list before importing them, because private photos can look the same.
+
+Files stay where they are in Telegram. Emptying Flow's trash deletes the Telegram message, so the old drive loses the file too.
+
+**On the command line**, with a map from old usernames to employees:
 
 1. Stop uploads on the old drive.
 2. Copy `/app/data/telegram_drive.db` from the old container.

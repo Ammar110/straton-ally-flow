@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { attachChatSocket } from './server/chat-socket.js';
 import { createChatSocketAccess } from './server/chat-socket-auth.js';
 import { fetchLinkPreview, normalizePreviewUrl } from './server/link-preview.js';
-import { createHuddleService } from './server/chat-huddle.js';
+import { createJamService } from './server/chat-jam.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const distDir = join(__dirname, 'dist');
@@ -182,7 +182,7 @@ app.get('/api/chat/link-preview', async (req, res) => {
   }
 });
 
-const huddles = createHuddleService({
+const jams = createJamService({
   url: process.env.LIVEKIT_URL,
   apiKey: process.env.LIVEKIT_API_KEY,
   apiSecret: process.env.LIVEKIT_API_SECRET,
@@ -199,15 +199,15 @@ app.options('/api/chat/huddle/:channelId/announce', (req, res) => {
 });
 app.get('/api/chat/huddle/:channelId', (req, res) => {
   if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
-  return huddles.status(req, res);
+  return jams.status(req, res);
 });
 app.post('/api/chat/huddle/:channelId', (req, res) => {
   if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
-  return huddles.join(req, res);
+  return jams.join(req, res);
 });
 app.post('/api/chat/huddle/:channelId/announce', (req, res) => {
   if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
-  return huddles.announce(req, res);
+  return jams.announce(req, res);
 });
 
 // API: Stripe Webhook

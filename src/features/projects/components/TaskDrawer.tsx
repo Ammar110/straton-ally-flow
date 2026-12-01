@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { Composer } from '@/features/chat/components/Composer';
 import { PersonAvatar } from '@/features/chat/components/PersonAvatar';
+import { ChatFilePreview } from '@/features/chat/components/ChatFilePreview';
 import { RichText, formatBytes } from '@/features/chat/format';
 import type { DirectoryPerson } from '@/features/chat/types';
 import {
@@ -574,6 +575,7 @@ function Attachments({ task, attachments, canEdit, isLead }: { task: Task; attac
   const { user } = useAuth();
   const { upload, remove } = useAttachmentMutations(task);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<number | null>(null);
   if (!canEdit && attachments.length === 0) return null;
   return (
     <section aria-label="Attachments">
@@ -614,10 +616,11 @@ function Attachments({ task, attachments, canEdit, isLead }: { task: Task; attac
       </h3>
       {attachments.length > 0 ? (
         <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-          {attachments.map((a) => (
+          {attachments.map((a, index) => (
             <AttachmentRow
               key={a.id}
               attachment={a}
+              onPreview={() => setPreview(index)}
               canRemove={a.uploader_id === user?.id || isLead}
               onRemove={() => {
                 if (window.confirm(`Remove ${a.file_name}?`)) remove.mutate(a);
@@ -628,20 +631,23 @@ function Attachments({ task, attachments, canEdit, isLead }: { task: Task; attac
       ) : (
         <p className="text-[13px] text-muted-foreground">No files.</p>
       )}
+      {preview !== null ? (
+        <ChatFilePreview files={attachments} startIndex={preview} useLink={useProjectFileLink} onClose={() => setPreview(null)} />
+      ) : null}
     </section>
   );
 }
 
-function AttachmentRow({ attachment, canRemove, onRemove }: { attachment: TaskAttachment; canRemove: boolean; onRemove: () => void }) {
+function AttachmentRow({ attachment, canRemove, onRemove, onPreview }: { attachment: TaskAttachment; canRemove: boolean; onRemove: () => void; onPreview: () => void }) {
   const { data: link, isSuccess, isError } = useProjectFileLink(attachment.storage_path);
   const unavailable = isError || (isSuccess && !link);
   return (
     <li className="group flex items-center gap-2 rounded-md border border-border px-2.5 py-2">
       <FileText className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-      <a href={link?.url} target="_blank" rel="noreferrer noopener" className="min-w-0 flex-1">
+      <button type="button" onClick={onPreview} aria-label={`Preview ${attachment.file_name}`} className="min-w-0 flex-1 text-left">
         <span className="block truncate text-[13px] font-medium hover:underline">{attachment.file_name}</span>
         <span className="block text-[11px] text-muted-foreground">{unavailable ? 'Not available right now' : formatBytes(attachment.size_bytes)}</span>
-      </a>
+      </button>
       {canRemove ? (
         <button type="button" aria-label={`Remove ${attachment.file_name}`} onClick={onRemove} className="invisible rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground group-hover:visible">
           <X className="h-3.5 w-3.5" />

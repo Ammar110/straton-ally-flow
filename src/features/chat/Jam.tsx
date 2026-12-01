@@ -10,47 +10,55 @@ import { useAuth } from '@/hooks/useAuth';
 import { useChannelMessages, useDirectory, useSendMessage } from './api';
 import { useChatSocket } from './useChatSocket';
 import { cn } from '@/lib/utils';
-import { HuddleRequestError, huddleRequest, type HuddleCredentials, type HuddleTarget } from './huddle-api';
+import { enterJam, jamHref } from './jam-invite';
+import { JamRequestError, jamRequest, type JamCredentials, type JamTarget } from './jam-api';
 import '@livekit/components-styles';
 
-export function HuddleSession({ target, onLeave }: { target: HuddleTarget; onLeave: () => void }) {
+export function JamSession({ target, onLeave }: { target: JamTarget; onLeave: () => void }) {
   const { session } = useAuth();
   const queryClient = useQueryClient();
-  const [credentials, setCredentials] = useState<HuddleCredentials | null>(null);
+  const [credentials, setCredentials] = useState<JamCredentials | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const announced = useRef(false);
+  const connected = useRef(false);
+  // The token changes every hour. That must not end a Jam that is going on.
+  const token = useRef(session?.access_token);
+  token.current = session?.access_token;
+  const signedIn = Boolean(session?.access_token);
+  useEffect(() => enterJam(), []);
 
   useEffect(() => {
     let cancelled = false;
+    connected.current = false;
     setCredentials(null);
     setError(null);
-    if (!session?.access_token) { setError('Sign in to join this huddle'); return; }
-    void huddleRequest<HuddleCredentials>(target.channelId, session.access_token, 'POST', target.expectedRoomSid ? { expectedRoomSid: target.expectedRoomSid } : undefined)
+    if (!signedIn || !token.current) { setError('Sign in to join this Jam'); return; }
+    void jamRequest<JamCredentials>(target.channelId, token.current, 'POST', target.expectedRoomSid ? { expectedRoomSid: target.expectedRoomSid } : undefined)
       .then((value) => { if (!cancelled) setCredentials(value); })
-      .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Could not join huddle'); });
+      .catch((reason) => { if (!cancelled) setError(reason instanceof Error ? reason.message : 'Could not join Jam'); });
     return () => { cancelled = true; };
-  }, [target.channelId, target.expectedRoomSid, session?.access_token, attempt]);
+  }, [target.channelId, target.expectedRoomSid, signedIn, attempt]);
 
   const leave = () => {
-    void queryClient.invalidateQueries({ queryKey: ['chat', 'huddle', target.channelId] });
+    void queryClient.invalidateQueries({ queryKey: ['chat', 'jam', target.channelId] });
     onLeave();
   };
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) leave(); }}>
-      <DialogContent className="flex h-[min(94vh,900px)] max-h-[94vh] w-[min(98vw,1440px)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-border bg-background p-0 shadow-2xl" aria-describedby={undefined}>
+      <DialogContent className="flex h-[min(94vh,900px)] max-h-[94vh] w-[min(98vw,1440px)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-border bg-background p-0 shadow-2xl" aria-describedby={undefined} onEscapeKeyDown={(event) => event.preventDefault()} onInteractOutside={(event) => event.preventDefault()}>
         <div className="flex shrink-0 items-center gap-3 border-b border-border px-5 py-3.5 pr-12">
           <span className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Headphones className="size-5" /></span>
           <div className="min-w-0">
-            <DialogTitle className="truncate text-[15px] font-semibold">{target.title} <span className="font-normal text-muted-foreground">/ Huddle</span></DialogTitle>
+            <DialogTitle className="truncate text-[15px] font-semibold">{target.title} <span className="font-normal text-muted-foreground">/ Jam</span></DialogTitle>
             <p className="text-xs text-muted-foreground">Talk, present, and keep the conversation together.</p>
           </div>
         </div>
         {error ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive"><Headphones className="h-7 w-7" /></div>
-            <div><h3 className="font-semibold">Could not open this huddle</h3><p className="mt-1 max-w-sm text-sm text-muted-foreground">{error}</p></div>
+            <div><h3 className="font-semibold">Could not open this Jam</h3><p className="mt-1 max-w-sm text-sm text-muted-foreground">{error}</p></div>
             <div className="flex gap-2"><Button variant="outline" onClick={leave}>Close</Button><Button onClick={() => setAttempt((value) => value + 1)}>Try again</Button></div>
           </div>
         ) : credentials ? (
@@ -61,15 +69,16 @@ export function HuddleSession({ target, onLeave }: { target: HuddleTarget; onLea
             audio
             video={false}
             onConnected={() => {
-              if (!target.announceOnConnect || announced.current || !session?.access_token) return;
+              connected.current = true;
+              if (!target.announceOnConnect || announced.current || !token.current) return;
               announced.current = true;
               void (async () => {
                 for (let attempt = 0; attempt < 3; attempt += 1) {
                   try {
-                    await huddleRequest<{ announced: boolean }>(target.channelId, session.access_token, 'POST', undefined, '/announce');
+                    await jamRequest<{ announced: boolean }>(target.channelId, token.current!, 'POST', undefined, '/announce');
                     return;
                   } catch (reason) {
-                    if (reason instanceof HuddleRequestError && reason.status === 409 && attempt < 2) {
+                    if (reason instanceof JamRequestError && reason.status === 409 && attempt < 2) {
                       await new Promise((resolve) => setTimeout(resolve, 700));
                       continue;
                     }
@@ -79,22 +88,23 @@ export function HuddleSession({ target, onLeave }: { target: HuddleTarget; onLea
                 }
               })();
             }}
-            onDisconnected={leave}
+            // Never connected: say so, instead of closing without a word.
+            onDisconnected={() => (connected.current ? leave() : setError((current) => current ?? 'The connection to the Jam failed. Check your network and try again.'))}
             onError={(reason) => setError(reason.message || 'Connection failed')}
             className="flex min-h-0 flex-1 flex-col"
           >
             <RoomAudioRenderer />
-            <HuddleStage target={target} maxParticipants={credentials.maxParticipants} onLeave={leave} />
+            <JamStage target={target} maxParticipants={credentials.maxParticipants} onLeave={leave} />
           </LiveKitRoom>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin text-primary" />Connecting to huddle…</div>
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin text-primary" />Connecting to Jam…</div>
         )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function HuddleStage({ target, maxParticipants, onLeave }: { target: HuddleTarget; maxParticipants: number; onLeave: () => void }) {
+function JamStage({ target, maxParticipants, onLeave }: { target: JamTarget; maxParticipants: number; onLeave: () => void }) {
   const participants = useParticipants();
   const screenTracks = useTracks([Track.Source.ScreenShare]);
   const cameraTracks = useTracks([{ source: Track.Source.Camera, withPlaceholder: true }]);
@@ -138,8 +148,8 @@ function HuddleStage({ target, maxParticipants, onLeave }: { target: HuddleTarge
   const copyInvite = async () => {
     try {
       const roomSid = await room.getSid();
-      await navigator.clipboard.writeText(`${window.location.origin}/chat/${target.channelId}?huddle=join&room=${encodeURIComponent(roomSid)}`);
-      toast.success('Huddle invite link copied');
+      await navigator.clipboard.writeText(`${window.location.origin}${jamHref(target.channelId, roomSid)}`);
+      toast.success('Jam invite link copied');
     } catch {
       toast.error('Could not copy the invite link');
     }
@@ -167,7 +177,7 @@ function HuddleStage({ target, maxParticipants, onLeave }: { target: HuddleTarge
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-3 sm:px-5 lg:flex-row">
-          <div ref={stageRef} className="huddle-presentation group relative flex min-h-[220px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#090c11]" onDoubleClick={() => void toggleFullscreen()}>
+          <div ref={stageRef} className="jam-presentation group relative flex min-h-[220px] min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#090c11]" onDoubleClick={() => void toggleFullscreen()}>
             <div className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-lg border border-white/10 bg-black/55 px-2.5 py-1.5 text-xs text-white/85 backdrop-blur-md sm:left-4 sm:top-4">
               {focusedScreen ? <MonitorUp className="size-3.5 text-emerald-300" /> : <Camera className="size-3.5 text-white/60" />}
               <span className="max-w-[42vw] truncate">{focusedScreen ? `${focusedName} is presenting` : focusedName}</span>
@@ -188,7 +198,7 @@ function HuddleStage({ target, maxParticipants, onLeave }: { target: HuddleTarge
             <p className="absolute bottom-3 left-4 hidden text-[11px] text-white/45 sm:block">Double-click for fullscreen</p>
           </div>
 
-          <div className="flex max-h-28 shrink-0 gap-2 overflow-x-auto pb-1 lg:max-h-none lg:w-44 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pb-0" aria-label="Huddle participants and shares">
+          <div className="flex max-h-28 shrink-0 gap-2 overflow-x-auto pb-1 lg:max-h-none lg:w-44 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pb-0" aria-label="Jam participants and shares">
             {screenTracks.map((track) => {
               const key = trackKey(Track.Source.ScreenShare, track.participant.identity);
               return <button type="button" key={key} onClick={() => setSelectedTrackKey(key)} aria-pressed={Boolean(focusedScreen && focusedScreen.participant.identity === track.participant.identity)} className={cn('relative h-24 w-36 shrink-0 overflow-hidden rounded-xl border bg-[#1b212b] text-left transition lg:h-28 lg:w-full', focusedScreen?.participant.identity === track.participant.identity ? 'border-primary ring-2 ring-primary/25' : 'border-white/10 hover:border-white/35')}>
@@ -210,12 +220,12 @@ function HuddleStage({ target, maxParticipants, onLeave }: { target: HuddleTarge
           <Control label={isCameraEnabled ? 'Turn off camera' : 'Turn on camera'} caption={isCameraEnabled ? 'Video on' : 'Video off'} active={isCameraEnabled} busy={busy === 'camera'} onClick={() => void toggle('camera')} icon={isCameraEnabled ? Camera : CameraOff} />
           <Control label={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'} caption={isScreenShareEnabled ? 'Stop share' : 'Share screen'} active={isScreenShareEnabled} busy={busy === 'screen'} onClick={() => void toggle('screen')} icon={MonitorUp} />
           <span className="mx-0.5 hidden h-7 w-px bg-white/10 sm:block" />
-          <Control label={chatOpen ? 'Hide huddle chat' : 'Show huddle chat'} caption="Chat" active={chatOpen} onClick={() => setChatOpen(!chatOpen)} icon={MessageSquare} />
-          <button type="button" onClick={() => void copyInvite()} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-white/75 transition hover:bg-white/10 hover:text-white" aria-label="Copy huddle invite link"><Link2 className="size-4" /><span className="hidden sm:inline">Invite</span></button>
+          <Control label={chatOpen ? 'Hide Jam chat' : 'Show Jam chat'} caption="Chat" active={chatOpen} onClick={() => setChatOpen(!chatOpen)} icon={MessageSquare} />
+          <button type="button" onClick={() => void copyInvite()} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-white/75 transition hover:bg-white/10 hover:text-white" aria-label="Copy Jam invite link"><Link2 className="size-4" /><span className="hidden sm:inline">Invite</span></button>
           <button type="button" onClick={() => { void room.disconnect(); onLeave(); }} className="inline-flex h-10 items-center gap-2 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white transition hover:bg-rose-500"><PhoneOff className="size-4" />Leave</button>
         </div>
       </div>
-      {chatOpen ? <HuddleChat channelId={target.channelId} onClose={() => setChatOpen(false)} /> : null}
+      {chatOpen ? <JamChat channelId={target.channelId} onClose={() => setChatOpen(false)} /> : null}
     </div>
   );
 }
@@ -227,7 +237,7 @@ function Control({ label, caption, active, busy, onClick, icon: Icon }: { label:
   </button>;
 }
 
-function HuddleChat({ channelId, onClose }: { channelId: string; onClose: () => void }) {
+function JamChat({ channelId, onClose }: { channelId: string; onClose: () => void }) {
   const { user } = useAuth();
   const { byId } = useDirectory();
   const query = useChannelMessages(channelId);
@@ -249,8 +259,8 @@ function HuddleChat({ channelId, onClose }: { channelId: string; onClose: () => 
     }
   };
 
-  return <aside className="absolute inset-0 z-10 flex min-h-0 w-full shrink-0 flex-col bg-background md:static md:w-80 md:border-l md:border-border" aria-label="Huddle chat">
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 text-sm font-semibold"><MessageSquare className="h-4 w-4 text-primary" />Huddle chat<button type="button" onClick={onClose} className="ml-auto rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Close huddle chat"><X className="size-4" /></button></div>
+  return <aside className="absolute inset-0 z-10 flex min-h-0 w-full shrink-0 flex-col bg-background md:static md:w-80 md:border-l md:border-border" aria-label="Jam chat">
+    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 text-sm font-semibold"><MessageSquare className="h-4 w-4 text-primary" />Jam chat<button type="button" onClick={onClose} className="ml-auto rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Close Jam chat"><X className="size-4" /></button></div>
     <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-4 py-3">
       <div className="space-y-3">
         {query.isLoading ? <p className="text-xs text-muted-foreground">Loading conversation…</p> : null}
@@ -262,9 +272,9 @@ function HuddleChat({ channelId, onClose }: { channelId: string; onClose: () => 
       </div>
     </div>
     <form onSubmit={(event) => void submit(event)} className="flex shrink-0 items-end gap-2 border-t border-border p-3">
-      <label className="sr-only" htmlFor="huddle-chat-draft">Message this conversation</label>
-      <input id="huddle-chat-draft" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={4000} placeholder="Message this conversation…" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-[13px] outline-none focus:border-primary" />
-      <Button type="submit" size="icon" className="h-10 w-10 shrink-0" disabled={!draft.trim() || send.isPending} aria-label="Send huddle message"><Send className="h-4 w-4" /></Button>
+      <label className="sr-only" htmlFor="jam-chat-draft">Message this conversation</label>
+      <input id="jam-chat-draft" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={4000} placeholder="Message this conversation…" className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-[13px] outline-none focus:border-primary" />
+      <Button type="submit" size="icon" className="h-10 w-10 shrink-0" disabled={!draft.trim() || send.isPending} aria-label="Send Jam message"><Send className="h-4 w-4" /></Button>
     </form>
   </aside>;
 }

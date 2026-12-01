@@ -1,4 +1,5 @@
 import { Server } from 'socket.io';
+import { createPresence } from './chat-presence.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TYPING_TIMEOUT_MS = 5_000;
@@ -28,7 +29,7 @@ function originIsAllowed(origin, request, allowedOrigins) {
 }
 
 /** Attach ephemeral chat events to the existing HTTP server. Stored messages remain in Supabase. */
-export function attachChatSocket(httpServer, { authenticate, authorize, verifyMessage, allowedOrigins = [] }) {
+export function attachChatSocket(httpServer, { authenticate, authorize, verifyMessage, allowedOrigins = [], presenceOptions }) {
   const origins = new Set(allowedOrigins.map((value) => new URL(value).origin));
   const io = new Server(httpServer, {
     path: '/socket.io',
@@ -49,6 +50,8 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
     }
   });
 
+  const presence = createPresence((event, data) => io.emit(event, data), presenceOptions);
+
   io.on('connection', (socket) => {
     const actor = socket.data.actor;
     const rooms = new Map();
@@ -56,6 +59,13 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
     const activityTimers = new Map();
     let lastMessageSignalAt = 0;
     const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, actor.expiresAt - Date.now()));
+
+    // Before anything else is awaited: whoever is told must be told about this one too.
+    const here = presence.connect(actor.userId, socket.id);
+    socket.emit('presence:state', presence.snapshot());
+    socket.on('presence:set', (payload) => {
+      if (typeof payload?.active === 'boolean') here.set(payload.active);
+    });
 
     const publishActivity = (room, kind, active) => {
       const event = {
@@ -167,6 +177,7 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
       for (const room of rooms.values()) stopActivity(room);
       rooms.clear();
       roomVersions.clear();
+      here.end();
     });
   });
 

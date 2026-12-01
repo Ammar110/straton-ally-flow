@@ -36,10 +36,12 @@ import { ThreadPane } from './components/ThreadPane';
 import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
 import { PinnedMessagesDialog } from './components/MessageToolsDialogs';
-import { useHuddleStatus, type HuddleTarget } from './huddle-api';
+import { invitedRoom } from './jam-invite';
+import { PRESENCE_LABEL, PresenceDot, StatusEmoji, statusTitle, untilLabel, usePresence, useStatus } from './presence';
+import { useJamStatus, type JamTarget } from './jam-api';
 import { useDriveStatus } from '@/features/drive/api';
 
-const HuddleSession = lazy(() => import('./Huddle').then((module) => ({ default: module.HuddleSession })));
+const JamSession = lazy(() => import('./Jam').then((module) => ({ default: module.JamSession })));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -47,7 +49,7 @@ const db = supabase as any;
 export default function ChatPage() {
   useChatRealtime();
   const { channelId } = useParams();
-  const [huddle, setHuddle] = useState<HuddleTarget | null>(null);
+  const [jam, setJam] = useState<JamTarget | null>(null);
   const { data: channels, isLoading } = useMyChannels();
   const joiningDefaults = useEnsureDefaultChannels(channels);
 
@@ -69,8 +71,8 @@ export default function ChatPage() {
   return (
     <>
       <ChatDialogsHost />
-      <ChannelView key={channelId} channelId={channelId} onStartHuddle={setHuddle} />
-      {huddle ? <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center gap-2 bg-background/90 text-sm text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin text-primary" />Opening huddle…</div>}><HuddleSession key={huddle.channelId} target={huddle} onLeave={() => setHuddle(null)} /></Suspense> : null}
+      <ChannelView key={channelId} channelId={channelId} onStartJam={setJam} />
+      {jam ? <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center gap-2 bg-background/90 text-sm text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin text-primary" />Opening Jam…</div>}><JamSession key={jam.channelId} target={jam} onLeave={() => setJam(null)} /></Suspense> : null}
     </>
   );
 }
@@ -104,7 +106,7 @@ function useEnsureDefaultChannels(channels: ChannelSummary[] | undefined) {
   return state === 'running';
 }
 
-function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartHuddle: (target: HuddleTarget) => void }) {
+function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam: (target: JamTarget) => void }) {
   const { user } = useAuth();
   const socket = useChatSocket();
   const activities = useChatActivities();
@@ -139,10 +141,10 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const dmMembersReady = !isDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
   const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
   const oneToOne = isDm && dmOthers.length === 1;
-  const huddleStatus = useHuddleStatus(channelId, isMember);
+  const jamStatus = useJamStatus(channelId, isMember);
   const driveStatus = useDriveStatus();
   const composerRef = useRef<ComposerHandle>(null);
-  const invitedRoomSid = searchParams.get('huddle') === 'join' ? searchParams.get('room') : null;
+  const invitedRoomSid = invitedRoom(searchParams);
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && dmMembersReady && !inactiveDm && (meta?.posting_policy !== 'managers' || isPrivileged);
   const dropZone = useFileDropZone({
@@ -154,14 +156,15 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
 
   useEffect(() => {
     if (!invitedRoomSid || !isMember || !meta || !dmMembersReady || inactiveDm) return;
-    onStartHuddle({ channelId, title: channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id), expectedRoomSid: invitedRoomSid });
+    onStartJam({ channelId, title: channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id), expectedRoomSid: invitedRoomSid });
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
       next.delete('huddle');
+      next.delete('jam');
       next.delete('room');
       return next;
     }, { replace: true });
-  }, [invitedRoomSid, isMember, meta, dmMembersReady, inactiveDm, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, onStartHuddle, setSearchParams]);
+  }, [invitedRoomSid, isMember, meta, dmMembersReady, inactiveDm, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, onStartJam, setSearchParams]);
   const otherActivity = useMemo(() => {
     const best = new Map<string, (typeof activities)[number]>();
     for (const activity of activities) {
@@ -243,7 +246,6 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
 
   const title = channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id);
   const prefix = isDm ? '' : '#';
-  const subtitle = oneToOne ? byId.get(dmOthers[0])?.designation : meta.topic;
   const intro = isDm
     ? `This is the beginning of your conversation with ${title}.`
     : meta.topic
@@ -259,7 +261,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
           {isDm ? (
             dmOthers.length === 1 ? (
-              <PersonAvatar tinted person={byId.get(dmOthers[0])} className="h-6 w-6 rounded" />
+              <PersonAvatar tinted person={byId.get(dmOthers[0])} className="h-6 w-6 rounded" presence />
             ) : (
               <Users className="h-4 w-4 text-muted-foreground" aria-hidden />
             )
@@ -271,20 +273,21 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
             <Hash className="h-4 w-4 text-muted-foreground" aria-hidden />
           )}
           <h2 className="truncate text-[14px] font-semibold">{title}</h2>
+          {isDm && dmOthers.length === 1 && !inactiveDm ? <DmStatus userId={dmOthers[0]} /> : null}
           {inactiveDm && user?.accessRole === 'admin' ? (
             <span role="img" aria-label="Deactivated account" title="Deactivated account" className="shrink-0 text-amber-500">
               <UserX className="h-4 w-4" aria-hidden />
             </span>
           ) : null}
-          {subtitle ? <p className="hidden min-w-0 truncate text-[13px] text-muted-foreground sm:block">{subtitle}</p> : null}
+          {meta.topic ? <p className="hidden min-w-0 truncate text-[13px] text-muted-foreground sm:block">{meta.topic}</p> : null}
 
           <div className="ml-auto flex items-center gap-0.5">
             {isMember ? <HeaderButton label="Pinned messages" className="hidden sm:flex" onClick={() => setPinsOpen(true)}><Pin className="h-4 w-4" /></HeaderButton> : null}
             {isMember && dmMembersReady && !inactiveDm ? (
-              <button type="button" onClick={() => onStartHuddle({ channelId, title, expectedRoomSid: huddleStatus.data?.roomSid ?? undefined, announceOnConnect: !huddleStatus.data?.active })} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium transition-colors', huddleStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} aria-label={huddleStatus.data?.active ? `Join huddle, ${huddleStatus.data.participants} people inside` : 'Start huddle'}>
+              <button type="button" onClick={() => onStartJam({ channelId, title, expectedRoomSid: jamStatus.data?.roomSid ?? undefined, announceOnConnect: !jamStatus.data?.active })} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium transition-colors', jamStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} aria-label={jamStatus.data?.active ? `Join Jam, ${jamStatus.data.participants} people inside` : 'Start Jam'}>
                 <Headphones className="h-4 w-4" />
-                <span className="hidden sm:inline">{huddleStatus.data?.active ? 'Join huddle' : 'Huddle'}</span>
-                {huddleStatus.data?.active ? <span className="rounded-md bg-emerald-500/15 px-1.5 tabular-nums">{huddleStatus.data.participants}</span> : null}
+                <span className="hidden sm:inline">{jamStatus.data?.active ? 'Join Jam' : 'Jam'}</span>
+                {jamStatus.data?.active ? <span className="rounded-md bg-emerald-500/15 px-1.5 tabular-nums">{jamStatus.data.participants}</span> : null}
               </button>
             ) : null}
             {!isDm ? (
@@ -316,8 +319,10 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
                       const person = byId.get(m.user_id);
                       return (
                         <li key={m.user_id} className="flex items-center gap-2 rounded px-2 py-1.5">
-                          <PersonAvatar tinted person={person} className="h-6 w-6 rounded" />
-                          <span className="min-w-0 flex-1 truncate text-[13px]">{person?.full_name ?? 'Former member'}</span>
+                          <PersonAvatar tinted person={person} className="h-6 w-6 rounded" presence />
+                          <span className="min-w-0 truncate text-[13px]">{person?.full_name ?? 'Former member'}</span>
+                          <StatusEmoji userId={m.user_id} />
+                          <span className="flex-1" />
                           {m.role === 'owner' ? <span className="text-[11px] text-muted-foreground">Owner</span> : null}
                         </li>
                       );
@@ -432,6 +437,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
+          {canPost && isDm && dmOthers.length === 1 ? <PausedNotice userId={dmOthers[0]} name={title} /> : null}
           {isMember && dmMembersReady && !inactiveDm ? <TypingIndicator activities={typing.activities} byId={byId} /> : null}
           {canPost ? (
             <Composer
@@ -509,6 +515,30 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
         />
       ) : null}
     </div>
+  );
+}
+
+/** Online or not, and the status, next to the name in a direct conversation. */
+function DmStatus({ userId }: { userId: string }) {
+  const presence = usePresence(userId);
+  const status = useStatus(userId);
+  return (
+    <span className="hidden min-w-0 items-center gap-1.5 truncate text-[12px] text-muted-foreground sm:flex">
+      <PresenceDot userId={userId} />
+      <span className="shrink-0">{PRESENCE_LABEL[presence]}</span>
+      {statusTitle(status) ? <span className="truncate" title={[statusTitle(status), untilLabel(status.clearsAt)].filter(Boolean).join(' ')}>· {statusTitle(status)}</span> : null}
+    </span>
+  );
+}
+
+function PausedNotice({ userId, name }: { userId: string; name: string }) {
+  const { pausedUntil, focus } = useStatus(userId);
+  if (!pausedUntil) return null;
+  return (
+    <p className="flex items-center gap-1.5 px-1 pb-1 text-[12px] text-muted-foreground">
+      {focus ? <Headphones className="h-3.5 w-3.5" aria-hidden /> : <BellOff className="h-3.5 w-3.5" aria-hidden />}
+      {name} {focus ? 'is in focus mode' : 'has paused notifications'} {untilLabel(pausedUntil)}.
+    </p>
   );
 }
 
