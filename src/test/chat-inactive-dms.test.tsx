@@ -23,6 +23,8 @@ vi.mock('@/features/chat/api', () => ({
     isLoading: false,
   }),
   useMessageSearch: () => ({ data: [], isFetching: false }),
+  useUpdateMembership: () => ({ mutate: vi.fn() }),
+  useSetChatHidden: () => ({ mutate: vi.fn() }),
 }));
 
 function person(id: string, name: string, status: DirectoryPerson['status'] = 'active'): DirectoryPerson {

@@ -19,6 +19,7 @@ vi.mock('@/features/chat/api', () => ({
 vi.mock('@/features/chat/useChatSocket', () => ({
   useTypingRoom: () => ({ activities: [], notifyTyping: vi.fn(), notifyRecording: vi.fn() }),
 }));
+vi.mock('@/features/chat/receipts', () => ({ messageReceipt: () => ({}), useSeenMarker: vi.fn(), useThreadReaders: () => [] }));
 vi.mock('@/features/chat/components/MessageItem', () => ({
   MessageItem: ({ message }: { message: ChatMessage }) => <p>{message.body}</p>,
 }));
