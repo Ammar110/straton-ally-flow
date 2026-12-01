@@ -1,7 +1,7 @@
 // The only place that talks to Telegram. Files are documents in a private
 // channel ("channel"); files imported from the old TelegramDrive are messages
 // in the account's Saved Messages ("self").
-import { Long, MemoryStorage, TelegramClient, proxyTransportFromUrl, tl } from '@mtcute/node';
+import { Long, MemoryStorage, MtProxyTcpTransport, SocksProxyTcpTransport, TelegramClient, proxyTransportFromUrl, tl } from '@mtcute/node';
 import { MAX_PARTS, MAX_PARTS_PREMIUM, TELEGRAM_PART_BYTES } from './config.js';
 import { PartsLostError } from './errors.js';
 
@@ -10,15 +10,32 @@ const BIG_FILE_BYTES = 10 * 1024 * 1024;
 const READ_AHEAD = 4;
 const CALL = { floodSleepThreshold: 60_000, maxRetryCount: 5, timeout: 120_000 };
 
-export function newTelegramClient({ apiId, apiHash, proxyUrl }) {
+/** Longer than any healthy connection takes, proxies included. The library itself would retry forever. */
+const CONNECT_TIMEOUT_MS = 60_000;
+
+/** The connection through a proxy entered in the form. Throws when an MTProto secret is malformed. */
+export function proxyTransport(proxy) {
+  const { host, port, user, password, secret } = proxy;
+  return proxy.type === 'mtproto' ? new MtProxyTcpTransport({ host, port, secret }) : new SocksProxyTcpTransport({ version: 5, host, port, user, password });
+}
+
+/** TELEGRAM_PROXY_URL. Names and passwords in it are percent-encoded, which the library doesn't undo. */
+function transportFromUrl(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'socks5:') return proxyTransportFromUrl(value);
+  const user = decodeURIComponent(url.username) || undefined;
+  return proxyTransport({ type: 'socks5', host: url.hostname, port: Number(url.port) || 1080, user, password: user && decodeURIComponent(url.password) });
+}
+
+export function newTelegramClient({ apiId, apiHash, proxyUrl, proxy }) {
   return new TelegramClient({
     apiId,
     apiHash,
-    // Nothing on disk: the session comes from TELEGRAM_SESSION.
+    // Nothing on disk: the session comes from TELEGRAM_SESSION or the saved settings.
     storage: new MemoryStorage(),
     disableUpdates: true,
     logLevel: 1,
-    ...(proxyUrl ? { transport: proxyTransportFromUrl(proxyUrl) } : {}),
+    ...(proxy ? { transport: proxyTransport(proxy) } : proxyUrl ? { transport: transportFromUrl(proxyUrl) } : {}),
   });
 }
 
@@ -61,21 +78,36 @@ export function sentMessageId(updates, randomId) {
   throw new Error('Telegram did not return the new message id');
 }
 
-export function createTelegram(config, { createClient = newTelegramClient } = {}) {
+export function createTelegram(config, { createClient = newTelegramClient, connectTimeoutMs = CONNECT_TIMEOUT_MS } = {}) {
   let connecting = null;
+  let closed = false;
   let state = null;
   let lastError = null;
 
   async function connect() {
+    if (closed) throw new Error('The Telegram connection was replaced');
     const client = createClient(config);
+    let timer;
     try {
-      await client.importSession(config.session);
-      await client.connect();
-      const me = await client.getMe();
+      const open = (async () => {
+        await client.importSession(config.session);
+        await client.connect();
+        return client.getMe();
+      })();
+      open.catch(() => {});
+      const me = await Promise.race([
+        open,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Telegram did not answer. Check the proxy')), connectTimeoutMs);
+        }),
+      ]);
+      if (closed) throw new Error('The Telegram connection was replaced');
       return { client, selfId: me.id, isPremium: Boolean(me.isPremium) };
     } catch (error) {
       await client.destroy?.().catch(() => {});
       throw error;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -249,8 +281,11 @@ export function createTelegram(config, { createClient = newTelegramClient } = {}
       const { isPremium } = await ready();
       return (isPremium ? MAX_PARTS_PREMIUM : MAX_PARTS) * TELEGRAM_PART_BYTES;
     },
-    status: () => ({ connected: Boolean(state), isPremium: state?.isPremium ?? false, proxy: Boolean(config.proxyUrl), lastError }),
+    status: () => ({ connected: Boolean(state), isPremium: state?.isPremium ?? false, proxy: Boolean(config.proxy || config.proxyUrl), lastError }),
+    /** For good: it never reconnects, so a session is not used twice. */
     async close() {
+      closed = true;
+      await connecting?.catch(() => {});
       await state?.client.destroy().catch(() => {});
       state = null;
     },

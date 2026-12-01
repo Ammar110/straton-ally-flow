@@ -24,7 +24,14 @@ describe('config', () => {
   it('is off by default and names what is missing', () => {
     expect(readDriveConfig({})).toEqual({ enabled: false, reason: 'DRIVE_ENABLED is not true', allowedOrigins: [] });
     expect(readDriveConfig({ SOCKET_ALLOWED_ORIGINS: 'https://a.com/, bad,https://b.com' }).allowedOrigins).toEqual(['https://a.com', 'https://b.com']);
-    expect(readDriveConfig({ ...env, TELEGRAM_SESSION: '' }).reason).toBe('Missing: TELEGRAM_SESSION');
+    expect(readDriveConfig({ ...env, TELEGRAM_API_HASH: '' }).reason).toBe('Missing: TELEGRAM_API_HASH');
+  });
+  it('waits for the form when there is no session, needing only the Supabase settings', () => {
+    const { VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = env;
+    const base = { DRIVE_ENABLED: 'true', VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY };
+    expect(readDriveConfig(base)).toMatchObject({ enabled: false, form: true, supabaseUrl: 'http://x', maxFileBytes: 2000 * 1024 * 1024 });
+    expect(readDriveConfig({ ...base, SUPABASE_SERVICE_ROLE_KEY: '' })).toMatchObject({ enabled: false, reason: 'Missing: SUPABASE_SERVICE_ROLE_KEY' });
+    expect(readDriveConfig({ ...base, DRIVE_ENABLED: '' }).form).toBeUndefined();
   });
   it('accepts a complete setup with defaults', () => {
     expect(readDriveConfig(env)).toMatchObject({ enabled: true, maxFileBytes: 2000 * 1024 * 1024, trashDays: 30 });

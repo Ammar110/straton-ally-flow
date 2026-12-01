@@ -30,6 +30,10 @@ COPY server.js ./
 COPY server ./server
 COPY scripts ./scripts
 
+# Every upload uses the shared drive. An admin connects it in Flow: Drive, Storage connection.
+# Not the default elsewhere, so a developer's PC never opens production's Telegram session.
+ENV DRIVE_ENABLED=true
+
 # Expose port
 EXPOSE 3000
 

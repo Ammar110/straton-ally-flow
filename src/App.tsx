@@ -41,6 +41,7 @@ const MyTasksPage = lazy(() => import("./features/projects/MyTasksPage"));
 const ProjectPage = lazy(() => import("./features/projects/ProjectPage"));
 const DriveHome = lazy(() => import("./features/drive/DriveHome"));
 const DrivePage = lazy(() => import("./features/drive/DrivePage"));
+const DriveSetupPage = lazy(() => import("./features/drive/SetupPage"));
 const DriveTrashPage = lazy(() => import("./features/drive/TrashPage"));
 const DriveNotesPage = lazy(() => import("./features/drive/NotesPage"));
 
@@ -154,6 +155,7 @@ const App = () => (
                   <Route path="/projects/my-tasks" element={<ProtectedRoute require="projects.use"><MyTasksPage /></ProtectedRoute>} />
                   <Route path="/projects/:projectId" element={<ProtectedRoute require="projects.use"><ProjectPage /></ProtectedRoute>} />
                   <Route path="/drive" element={<ProtectedRoute require="drive.use"><DriveHome /></ProtectedRoute>} />
+                  <Route path="/drive/setup" element={<ProtectedRoute require="settings.manage"><DriveSetupPage /></ProtectedRoute>} />
                   <Route path="/drive/:driveId" element={<ProtectedRoute require="drive.use"><DrivePage /></ProtectedRoute>} />
                   <Route path="/drive/:driveId/folder/:folderId" element={<ProtectedRoute require="drive.use"><DrivePage /></ProtectedRoute>} />
                   <Route path="/drive/:driveId/trash" element={<ProtectedRoute require="drive.use"><DriveTrashPage /></ProtectedRoute>} />

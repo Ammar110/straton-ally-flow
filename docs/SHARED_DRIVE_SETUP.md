@@ -3,8 +3,8 @@
 Design and decisions are in [SHARED_DRIVE_PLAN.md](SHARED_DRIVE_PLAN.md).
 
 **Every upload in Flow uses this storage**, not only the Drive pages: chat and DMs, project tasks, the old work module,
-profile photos and FlowPay logos. So `DRIVE_ENABLED=true` and a working Telegram connection are required in production:
-without them nobody can upload a file anywhere, or open one that is stored here. Text, tasks and everything else keep working.
+profile photos and FlowPay logos. So a working Telegram connection is required in production:
+without it nobody can upload a file anywhere, or open one that is stored here. Text, tasks and everything else keep working.
 There is no fallback to Supabase Storage, on purpose.
 
 Files from chat and tasks are not listed in any drive. Who can open one is decided by the channel, DM or project it is in.
@@ -15,39 +15,50 @@ Apply these to a staging copy first, in this order:
 
 1. `supabase/migrations/20261130235900_drive.sql`
 2. `supabase/migrations/20261201000001_storage_in_drive.sql`
+3. `supabase/migrations/20261201235900_drive_settings.sql`
 
-Then run `supabase/tests/drive_checks.sql` and `supabase/tests/storage_checks.sql` there. Every line must say PASS.
+Then run `drive_checks.sql`, `storage_checks.sql` and `drive_settings_checks.sql` from `supabase/tests` there. Every line must say PASS.
 They roll themselves back, but never run them on production.
 
-Then apply both migrations to production, before deploying the new version. The current version keeps working with them.
-Both can be run again safely. (The first was briefly named `20261130000001_drive.sql`, a number another migration already used.)
+Then apply all three to production, before deploying the new version. The current version keeps working with them.
+All can be run again safely. (The first was briefly named `20261130000001_drive.sql`, a number another migration already used.)
 
-## 2. Telegram account
+## 2. Connect Telegram
 
 1. Turn on two-step verification for the account that stores the files.
-2. Get the API ID and hash from <https://my.telegram.org> (API development tools), or reuse the ones the old drive uses.
-3. In a terminal, in the project folder:
+2. Deploy the new version (section 3). No Telegram variables are needed.
+3. In Flow, as an admin, open **Drive, Storage connection**. Enter the phone number, API ID and API hash
+   (from <https://my.telegram.org>, or the ones the old drive uses) and, where Telegram is blocked, a SOCKS5 or MTProto proxy.
+4. Press **Send code**, enter the code, then the two-step password.
+5. In Telegram, add a second company account as an admin of the new channel "Flow Drive storage".
 
-   ```powershell
-   npm run drive:login
-   ```
+Flow makes the private channel and the file key itself and reconnects after every restart and redeploy.
 
-   It asks for the API ID and hash, an optional proxy, the phone number, the code and the 2FA password.
-   It creates the private channel "Flow Drive storage" and writes every variable to `.env.drive`.
-4. Store `DRIVE_ENCRYPTION_KEY` offline (password manager or safe). Files can't be read without it.
-5. In Telegram, add a second company account as an admin of the channel.
+Use a new sign-in, as above, rather than the old app's session file, and never run one session in two places: Telegram can
+revoke it. The Docker image turns the drive on; on your PC it stays off unless `.env` says `DRIVE_ENABLED=true`. Never do that
+with production's Supabase key.
 
-Do not reuse the old app's session file, and never run one session in two places at once: Telegram can revoke it.
-For local development run the login again with a different account.
+**Where it is kept.** In `private.drive_settings`, readable only by the server. The API hash, session and proxy are encrypted
+with a key made from `SUPABASE_SERVICE_ROLE_KEY`. Use a secret key (`sb_secret_...`) there that only this server has, **before**
+connecting: replacing it later means signing in again (files stay readable). The file key is not encrypted with it, for that
+reason. A database backup therefore holds everything needed to read the files, except access to the Telegram account.
+
+Once files exist, only the same Telegram account can be used. The account can be changed while nothing is stored.
+
+**With environment variables instead.** `npm run drive:login` makes them and writes `.env.drive`. When `TELEGRAM_SESSION` is
+set, the form is off and all of them are required. Keep `DRIVE_ENCRYPTION_KEY` offline: there it is the only copy. To switch
+to the form later, remove `TELEGRAM_SESSION` but leave `DRIVE_ENCRYPTION_KEY`, `TELEGRAM_CHANNEL_ID` and
+`TELEGRAM_CHANNEL_ACCESS_HASH` until you have signed in with the same account.
 
 ## 3. Coolify
 
-1. Add the variables from `.env.drive`, plus `SUPABASE_SERVICE_ROLE_KEY`. `.env.example` lists every name.
-   Mark the secrets as secret, and make them available at runtime only. Only `VITE_...` names are needed at build time.
+1. Needed: `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (build and runtime) and `SUPABASE_SERVICE_ROLE_KEY`
+   (secret, runtime only). `.env.example` lists the optional ones.
 2. Deploy from the `Dockerfile`, port 3000, **one instance**.
 3. Uploads send 8 MB pieces. If another proxy sits in front, allow request bodies of at least 10 MB and 10-minute requests.
    Cloudflare's free plan limit (100 MB) is fine.
-4. The log shows `Drive: connected to Telegram`, or `Drive: off (...)` with what is missing.
+4. The log shows `Drive: connected to Telegram`, `Drive: waiting (Not connected to Telegram yet)` until an admin connects it,
+   or `Drive: off (...)` with what is missing.
 
 Static hosting such as Netlify, and the plain nginx setup, can't run the drive: it needs the Express server.
 
@@ -126,10 +137,11 @@ elsewhere. The container's terminal in Coolify is the right place.
 - **Memory:** the server keeps up to 64 MB of recently viewed images in memory. Nothing is written to its disk.
 - **Limits** per file: chat and tasks 25 MB, old work module 10 MB, photos and logos 5 MB (as before). Drive: `DRIVE_MAX_FILE_MB`.
 - **Trash** is purged hourly after `DRIVE_TRASH_DAYS`. Purging deletes the Telegram message and can't be undone.
+- **Proxy stopped working:** Drive, Storage connection, Change proxy. No new sign-in is needed.
 - **Changing `DRIVE_SIGNING_SECRET`** only invalidates open download links. **Never change `DRIVE_ENCRYPTION_KEY`.**
-- **Session revoked or leaked:** end it in Telegram (Settings, Devices), keep `DRIVE_ENCRYPTION_KEY`,
-  `TELEGRAM_CHANNEL_ID` and `TELEGRAM_CHANNEL_ACCESS_HASH` in `.env`, move `.env.drive` away and run `npm run drive:login` again.
-  Use the same account: the channel's access hash belongs to it.
+- **Session revoked or leaked:** end it in Telegram (Settings, Devices), then Drive, Storage connection, Sign in again, with
+  the same account. With environment variables: keep `DRIVE_ENCRYPTION_KEY`, `TELEGRAM_CHANNEL_ID` and
+  `TELEGRAM_CHANNEL_ACCESS_HASH` in `.env`, move `.env.drive` away and run `npm run drive:login` again.
 - **Website hosted separately from the Node server:** set `VITE_SOCKET_URL` (website build) and `SOCKET_ALLOWED_ORIGINS`
   (server), the same settings realtime chat uses. The drive follows them. `--app-url` in the mover is then the Node server's address.
 - **Health:** admins can open `/api/drive/health` with their login token; it shows the connection state and last error.
@@ -138,7 +150,8 @@ elsewhere. The container's terminal in Coolify is the right place.
 
 ## Local development
 
-Telegram may be unreachable from the office network; set `TELEGRAM_PROXY_URL`. Run the API and the website side by side:
+Telegram may be unreachable from the office network; use a proxy. Set `DRIVE_ENABLED=true` with a test
+Supabase project and a different Telegram account. Run the API and the website side by side:
 
 ```powershell
 npm start
