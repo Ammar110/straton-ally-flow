@@ -12,6 +12,7 @@ import { FlowPayRoute } from "@/components/auth/FlowPayRoute";
 import { PWAInstallPrompt } from "@/components/ui/pwa-install-prompt";
 import { AppShell } from "@/components/shell/AppShell";
 import { PageSkeleton } from "@/components/shell/PageSkeleton";
+import { useDeliveryReceipts } from "@/features/chat/useDeliveryReceipts";
 
 // Route-level code splitting: each page loads only when visited.
 const page = <T extends Record<string, unknown>>(loader: () => Promise<T>, name: keyof T) =>
@@ -20,6 +21,7 @@ const ChatSocketProvider = page(() => import('@/features/chat/useChatSocket'), '
 
 function WorkspaceShell() {
   const { pathname } = useLocation();
+  useDeliveryReceipts();
   if (pathname === '/chat' || pathname.startsWith('/chat/')) {
     return <Suspense fallback={<PageSkeleton />}><ChatSocketProvider><AppShell /></ChatSocketProvider></Suspense>;
   }

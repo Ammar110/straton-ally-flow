@@ -136,6 +136,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const dmOthers = (summary?.dm_user_ids ?? memberIds).filter((id) => id !== user?.id);
   const dmMembersReady = !isDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
   const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
+  const oneToOne = isDm && dmOthers.length === 1;
   const huddleStatus = useHuddleStatus(channelId, isMember);
   const driveStatus = useDriveStatus();
   const composerRef = useRef<ComposerHandle>(null);
@@ -401,6 +402,8 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           lastReadAt={lastReadAt ?? null}
           onOpenThread={openThread}
           highlightId={highlightId}
+          oneToOne={oneToOne}
+          isMember={isMember}
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
@@ -462,6 +465,8 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           canReact={isMember && dmMembersReady && !inactiveDm}
           readOnly={isDm && (!dmMembersReady || inactiveDm)}
           maxFileBytes={driveStatus.data?.maxFileBytes}
+          oneToOne={oneToOne}
+          isMember={isMember}
           onClose={closeThread}
         />
       ) : null}

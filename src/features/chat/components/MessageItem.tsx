@@ -16,8 +16,10 @@ import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
 import { extractPreviewUrls } from '../link-preview';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { DeliveryTicks, ViewCount } from './MessageReceipts';
 import { ChatFilePreview } from './ChatFilePreview';
 import { ForwardMessageDialog, PinnedMessagesDialog } from './MessageToolsDialogs';
+import type { DeliveryState } from '../receipts';
 import { markMessageUnread, useMessageActions, useSetMessageReminder, useToggleMessageAction } from '../message-tools';
 
 interface MessageItemProps {
@@ -29,6 +31,10 @@ interface MessageItemProps {
   readOnly?: boolean;
   onOpenThread?: (message: ChatMessage) => void;
   highlighted?: boolean;
+  /** Ticks on your own message in a one-to-one chat. */
+  delivery?: DeliveryState;
+  /** How many people have seen it, in group chats and channels. */
+  views?: number;
 }
 
 export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
@@ -54,6 +60,8 @@ function RegularMessageItem({
   readOnly = false,
   onOpenThread,
   highlighted,
+  delivery,
+  views,
 }: MessageItemProps) {
   const { user, session } = useAuth();
   const [editing, setEditing] = useState(false);
@@ -226,10 +234,17 @@ function RegularMessageItem({
         ) : null}
       </div>
 
+      {!editing && (delivery || (views !== undefined && (views > 0 || mine))) ? (
+        // Off, so receipts changing inside the message log are not read out one by one.
+        <div className="-mr-2 flex shrink-0 items-end justify-end" aria-live="off">
+          {delivery ? <DeliveryTicks messageId={message.id} state={delivery} /> : <ViewCount messageId={message.id} views={views ?? 0} byId={byId} meId={user?.id} />}
+        </div>
+      ) : null}
+
       {!editing && !deleted && !message.pending ? (
         <div
           className={cn(
-            'absolute -top-3 right-4 z-10 flex items-center rounded-md border border-border bg-popover p-0.5 shadow-sm sm:hidden sm:group-hover:flex sm:group-focus-within:flex',
+            'absolute -top-3 right-14 z-10 flex items-center rounded-md border border-border bg-popover p-0.5 shadow-sm sm:hidden sm:group-hover:flex sm:group-focus-within:flex',
             menuOpen && 'flex',
           )}
         >

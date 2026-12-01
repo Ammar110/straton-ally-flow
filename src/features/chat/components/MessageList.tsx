@@ -3,6 +3,7 @@ import { Hash, Loader2 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useChannelMessages } from '../api';
 import { dayLabel } from '../format';
+import { messageReceipt, useChannelReaders, useSeenMarker } from '../receipts';
 import type { ChatMessage, DirectoryPerson } from '../types';
 import { MessageItem } from './MessageItem';
 
@@ -28,6 +29,9 @@ interface MessageListProps {
   lastReadAt: string | null;
   onOpenThread: (message: ChatMessage) => void;
   highlightId?: string;
+  /** A chat between exactly two people shows ticks; everything else shows view counts. */
+  oneToOne: boolean;
+  isMember: boolean;
 }
 
 export function MessageList({
@@ -41,14 +45,20 @@ export function MessageList({
   lastReadAt,
   onOpenThread,
   highlightId,
+  oneToOne,
+  isMember,
 }: MessageListProps) {
   const { user } = useAuth();
   const query = useChannelMessages(channelId);
   const scrollRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const readers = useChannelReaders(channelId);
 
   // pages are newest -> oldest; render oldest -> newest
   const messages = useMemo(() => (query.data?.pages.flat() ?? []).slice().reverse(), [query.data]);
+
+  useSeenMarker({ messages, endRef, rootRef: scrollRef, meId: user?.id, enabled: isMember });
 
   const firstUnreadId = useMemo(() => {
     if (!lastReadAt) return undefined;
@@ -124,6 +134,7 @@ export function MessageList({
           const prev = messages[index - 1];
           const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(message.created_at).toDateString();
           const isFirstUnread = message.id === firstUnreadId;
+          const receipt = messageReceipt(message, readers, oneToOne, user?.id);
           return (
             <Fragment key={message.id}>
               {newDay ? (
@@ -150,10 +161,13 @@ export function MessageList({
                 readOnly={readOnly}
                 onOpenThread={onOpenThread}
                 highlighted={message.id === highlightId}
+                delivery={receipt.delivery}
+                views={receipt.views}
               />
             </Fragment>
           );
         })}
+        <div ref={endRef} aria-hidden />
       </div>
     </div>
   );
