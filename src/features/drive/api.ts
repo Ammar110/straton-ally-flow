@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { driveFetch } from './server';
@@ -14,7 +14,7 @@ import type {
   DriveShare,
   DriveStatus,
   ItemKind,
-  LegacyImportResult,
+  LegacyImport,
   NoteColor,
   TrashItem,
 } from './types';
@@ -67,6 +67,11 @@ export function useDrives() {
   return useQuery({
     queryKey: driveKeys.drives(),
     queryFn: async () => unwrap<Drive[]>(await db.rpc('get_my_drives')) ?? [],
+    // An unlocked drive locks itself again: notice when that happens.
+    refetchInterval: (query) => {
+      const ends = (query.state.data ?? []).flatMap((d) => (d.unlocked_until ? [Date.parse(d.unlocked_until) - Date.now()] : []));
+      return ends.length > 0 ? Math.min(Math.max(Math.min(...ends) + 1000, 5000), 2 ** 31 - 1) : false;
+    },
   });
 }
 
@@ -84,11 +89,19 @@ export function useDriveStatus() {
   });
 }
 
+/** What can be read changes with a lock, so nothing read before may stay on screen. */
+async function accessChanged(queryClient: QueryClient, driveId: string) {
+  await queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
+  for (const queryKey of [driveKeys.contents(driveId), driveKeys.notes(driveId), driveKeys.members(driveId), ['drive', 'shares'], ['drive', 'search']]) {
+    void queryClient.resetQueries({ queryKey });
+  }
+}
+
 export function useUnlockDrive(driveId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (password: string) => driveFetch<{ unlockedUntil: string }>(`/drives/${driveId}/unlock`, { method: 'POST', json: { password } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: driveKeys.drives() }),
+    onSuccess: () => accessChanged(queryClient, driveId),
   });
 }
 
@@ -96,10 +109,7 @@ export function useLockDrive(driveId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () => unwrap(await db.rpc('drive_lock', { _drive_id: driveId })),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
-      void queryClient.invalidateQueries({ queryKey: driveKeys.contents(driveId) });
-    },
+    onSuccess: () => accessChanged(queryClient, driveId),
   });
 }
 
@@ -122,7 +132,7 @@ export function useDrivePasswordMutations(driveId: string) {
 export function useEmptyTrash(driveId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => driveFetch<{ queued: number; removed: number }>(`/drives/${driveId}/empty-trash`, { method: 'POST' }),
+    mutationFn: () => driveFetch<{ queued: number }>(`/drives/${driveId}/empty-trash`, { method: 'POST' }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: driveKeys.trash(driveId) });
       void queryClient.invalidateQueries({ queryKey: driveKeys.contents(driveId) });
@@ -131,15 +141,28 @@ export function useEmptyTrash(driveId: string) {
   });
 }
 
+const LEGACY_KEY = ['drive', 'legacy-import'] as const;
+
+/** Finding the old drive's files: what the server is doing, starting a search, and importing the result. */
 export function useLegacyImport() {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (driveId: string) => driveFetch<LegacyImportResult>('/legacy-import', { method: 'POST', json: { driveId } }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
-      void queryClient.invalidateQueries({ queryKey: ['drive', 'contents'] });
-    },
+  const status = useQuery({
+    queryKey: LEGACY_KEY,
+    queryFn: () => driveFetch<LegacyImport>('/legacy-import'),
+    refetchInterval: (query) => (query.state.data?.state === 'scanning' || query.state.data?.state === 'importing' ? 1500 : false),
   });
+  const onSuccess = (data: LegacyImport) => queryClient.setQueryData(LEGACY_KEY, data);
+  return {
+    status,
+    scan: useMutation({
+      mutationFn: (database: File | null) => driveFetch<LegacyImport>('/legacy-import/scan', { method: 'POST', body: database ?? undefined }),
+      onSuccess,
+    }),
+    run: useMutation({
+      mutationFn: (v: { driveId: string; photos: boolean }) => driveFetch<LegacyImport>('/legacy-import/run', { method: 'POST', json: v }),
+      onSuccess,
+    }),
+  };
 }
 
 export function useFolders(driveId: string) {
@@ -218,8 +241,9 @@ export function useMembers(driveId: string, enabled: boolean) {
   });
 }
 
-export function useNotes(driveId: string) {
+export function useNotes(driveId: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: driveKeys.notes(driveId),
     queryFn: async () =>
       unwrap<DriveNote[]>(

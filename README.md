@@ -2,9 +2,13 @@
 
 ## Realtime chat
 
-### Huddles
+### Online, status and focus mode
 
-Conversation members can start or join an eight-person LiveKit huddle from the chat header. Huddles offer microphone, optional camera, screen sharing, and a chat panel that writes to the existing conversation. The Node server checks Supabase membership before issuing a room-scoped access token; LiveKit Cloud carries media, so audio and video do not pass through the Node host. The header checks active room count every 15 seconds while a conversation is open. The meeting UI loads only when someone opens a huddle.
+The Node server knows who is connected (`server/chat-presence.js`) and tells everyone who is signed in: online, away after ten minutes without input, offline. It is kept in memory, so run one instance. Statuses, "appear away", paused notifications and focus mode are rows of `public.user_statuses` and reach other people through Supabase Realtime. While notifications are paused nothing rings, pops up or is pushed, except attendance and overtime; everything is still in the notification list. A Jam in a direct conversation rings with a popup anywhere in Flow (`src/features/chat/components/IncomingJam.tsx`); in a channel it is a short notice. Apply `supabase/migrations/20261202235900_jam_status_public_channels.sql` before deploying. Internal names still say `huddle` where an older version of Flow may be talking to the new one.
+
+### Jams
+
+Conversation members can start or join an eight-person LiveKit Jam from the chat header. Jams offer microphone, optional camera, screen sharing, and a chat panel that writes to the existing conversation. The Node server checks Supabase membership before issuing a room-scoped access token; LiveKit Cloud carries media, so audio and video do not pass through the Node host. The header checks active room count every 15 seconds while a conversation is open. The meeting UI loads only when someone opens a Jam.
 
 Screen shares take the main stage with a fit/fill switch and fullscreen button; participant videos stay in a selectable strip. When the first participant connects, the Node server verifies their LiveKit presence and sends one invitation to every other conversation member through the existing notifications system. The notification opens that specific live room. Apply `supabase/migrations/20261130000005_chat_huddle_notifications.sql` before deploying this update, and set `SUPABASE_SERVICE_ROLE_KEY` on the Node host so it can issue invitations. Users with browser push enabled also receive a push invitation.
 
@@ -16,7 +20,7 @@ LIVEKIT_API_KEY=<your LiveKit API key>
 LIVEKIT_API_SECRET=<your LiveKit API secret>
 ```
 
-Keep the key and secret out of frontend build variables and source control. The existing `VITE_SOCKET_URL` and `SOCKET_ALLOWED_ORIGINS` settings also apply to the huddle API when the frontend and Node server use different origins. Huddles return a clear unavailable response if the server credentials are missing. Recording is not enabled yet; it needs an approved storage destination and LiveKit Egress configuration before a recording control can save a usable file. Watch the LiveKit Cloud usage dashboard when using the free tier.
+Keep the key and secret out of frontend build variables and source control. The existing `VITE_SOCKET_URL` and `SOCKET_ALLOWED_ORIGINS` settings also apply to the Jam API when the frontend and Node server use different origins. Jams return a clear unavailable response if the server credentials are missing. Recording is not enabled yet; it needs an approved storage destination and LiveKit Egress configuration before a recording control can save a usable file. Watch the LiveKit Cloud usage dashboard when using the free tier.
 
 Channel headers include Messages, Files & links, and member-managed resource tabs. Members can add a canvas, saved link, folder, list, or workflow, rearrange or hide tabs, and start with a project, bug intake, or meeting template. Canvases use the same safe Markdown renderer as messages. Lists track status, priority, assignee, and due date. Workflows can be run manually or when a message contains a keyword; they can post a channel message or add a list item. Resources and foldered files follow channel read and membership permissions. Apply `supabase/migrations/20261130000002_chat_channel_tabs.sql` before deploying the frontend change.
 

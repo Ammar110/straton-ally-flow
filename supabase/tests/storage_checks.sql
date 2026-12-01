@@ -44,7 +44,7 @@ INSERT INTO public.channels (id, kind, name, posting_policy) VALUES
   (pg_temp.i('pub'), 'public', 'storecheck-pub', 'everyone'), (pg_temp.i('priv'), 'private', 'storecheck-priv', 'everyone'), (pg_temp.i('news'), 'public', 'storecheck-news', 'managers');
 INSERT INTO public.channel_members (channel_id, user_id) VALUES
   (pg_temp.i('pub'), pg_temp.i('a')), (pg_temp.i('pub'), pg_temp.i('b')), (pg_temp.i('pub'), pg_temp.i('off')),
-  (pg_temp.i('priv'), pg_temp.i('a')), (pg_temp.i('priv'), pg_temp.i('b')), (pg_temp.i('news'), pg_temp.i('a'));
+  (pg_temp.i('priv'), pg_temp.i('a')), (pg_temp.i('priv'), pg_temp.i('b')), (pg_temp.i('news'), pg_temp.i('a')) ON CONFLICT DO NOTHING;
 INSERT INTO public.projects (id, key, name) VALUES (pg_temp.i('proj'), 'SCHKA', 'Store check'), (pg_temp.i('proj2'), 'SCHKB', 'Store check 2');
 INSERT INTO public.project_members (project_id, user_id, role) VALUES
   (pg_temp.i('proj'), pg_temp.i('a'), 'member'), (pg_temp.i('proj'), pg_temp.i('b'), 'viewer'), (pg_temp.i('proj2'), pg_temp.i('a'), 'member');

@@ -505,7 +505,8 @@ export function useCreateChannel() {
           .select('id')
           .single(),
       );
-      const others = input.memberIds.filter((id) => id !== user!.id);
+      // Everyone is added to a public channel by the database.
+      const others = input.kind === 'public' ? [] : input.memberIds.filter((id) => id !== user!.id);
       if (others.length > 0) {
         unwrap(await db.from('channel_members').insert(others.map((id) => ({ channel_id: channel.id, user_id: id }))));
       }
@@ -527,7 +528,7 @@ export function useRenameChannel() {
     },
     onSuccess: (_data, { channelId }) => {
       void queryClient.invalidateQueries({ queryKey: chatKeys.channels() });
-      void queryClient.invalidateQueries({ queryKey: chatKeys.channel(channelId) });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'channel', channelId] });
       void queryClient.invalidateQueries({ queryKey: chatKeys.browse() });
     },
   });

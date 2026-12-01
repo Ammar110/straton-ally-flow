@@ -81,7 +81,8 @@ function NoteDialog({ driveId, note, onClose }: { driveId: string; note: DriveNo
 export default function DriveNotesPage() {
   const { driveId = '' } = useParams();
   const { drive, isLoading: driveLoading } = useDrive(driveId);
-  const { data: notes = [], isLoading, isError, refetch } = useNotes(driveId);
+  // Locked notes read as none at all: don't keep that answer.
+  const { data: notes = [], isLoading, isError, refetch } = useNotes(driveId, Boolean(drive?.my_role));
   const { remove } = useNoteMutations(driveId);
   const { byId } = useDirectory();
   const [editing, setEditing] = useState<DriveNote | 'new' | null>(null);

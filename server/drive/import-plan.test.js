@@ -75,15 +75,36 @@ describe('checkFile', () => {
 describe('legacy Saved Messages discovery', () => {
   const id = '123e4567-e89b-42d3-a456-426614174000';
   const message = { messageId: 42, caption: 'report.pdf', storedName: `${id}_report.pdf`, size: 123, mimeType: 'application/pdf', createdAt: '2026-01-01T00:00:00Z' };
+  const find = (over) => legacyFileFromMessage({ ...message, ...over });
 
   it('recognizes direct and chunked uploads from the old app', () => {
-    expect(legacyFileFromMessage(message)).toMatchObject({ name: 'report.pdf', size: 123, message_id: 42, uploaded_by: 'Old drive' });
-    expect(legacyFileFromMessage({ ...message, messageId: 43, storedName: `chunked_${id}.part` })).toMatchObject({ name: 'report.pdf', message_id: 43 });
+    expect(find()).toMatchObject({ name: 'report.pdf', size: 123, message_id: 42, uploaded_by: 'Old drive', mime_type: 'application/pdf' });
+    for (const name of [`chunked_${id}.part`, 'chunked_1717000000000-0.8412345.part', 'chunked_1717000000000-1.2e-7.part']) {
+      expect(find({ storedName: name, mimeType: 'application/octet-stream' }), name).toMatchObject({ name: 'report.pdf', mime_type: null });
+    }
+    expect(find({ storedName: `${id}_clip.mp4`, caption: 'clip.mp4', mimeType: 'video/mp4' })).toMatchObject({ name: 'clip.mp4', mime_type: 'video/mp4' });
   });
-
+  it('takes the real name when the caption lost its Markdown marks', () => {
+    expect(find({ storedName: `${id}_my__final__v2.pdf`, caption: 'myfinalv2.pdf' }).name).toBe('my__final__v2.pdf');
+    expect(find({ storedName: `${id}_a**b**.txt`, caption: 'ab.txt' }).name).toBe('a**b**.txt');
+  });
+  it('recognizes photos by their caption only, and gives them one id', () => {
+    const photo = { photo: true, storedName: null, mimeType: null };
+    expect(find({ ...photo, caption: 'holiday.JPG' })).toMatchObject({ name: 'holiday.JPG', mime_type: 'image/jpeg' });
+    expect(find({ ...photo, caption: 'holiday.JPG' }).id).toBe(find({ ...photo, caption: 'holiday.JPG' }).id);
+    for (const caption of ['', 'my holiday', 'report.pdf', 'two\nlines.jpg']) expect(find({ ...photo, caption })).toBeNull();
+  });
   it('does not sweep unrelated Saved Messages', () => {
-    expect(legacyFileFromMessage({ ...message, storedName: 'report.pdf' })).toBeNull();
-    expect(legacyFileFromMessage({ ...message, storedName: `${id}_private.pdf` })).toBeNull();
-    expect(legacyFileFromMessage({ ...message, caption: '' })).toBeNull();
+    for (const over of [
+      { storedName: 'report.pdf' }, { storedName: `${id}_private.pdf` }, { caption: '' }, { storedName: `${id}.bin`, caption: id }, { caption: 'see' },
+      { storedName: 'chunked_1.part' }, { storedName: 'chunked_abc.part' }, { storedName: null }, { forwarded: true }, { size: 0 }, { size: NaN }, { messageId: 0 },
+    ]) expect(find(over), JSON.stringify(over)).toBeNull();
+  });
+  it('accepts captions that lost marks for files in the old database too, but not other files', () => {
+    const file = { original_name: 'my__final__v2.pdf', size: 5 };
+    const location = { size: 5, compressedPhoto: false };
+    expect(checkFile(file, { location, caption: 'myfinalv2.pdf' }).ok).toBe(true);
+    expect(checkFile(file, { location, caption: 'shown differently', storedName: `${id}_my__final__v2.pdf` }).ok).toBe(true);
+    for (const caption of ['other.pdf', '', 'm']) expect(checkFile(file, { location, caption }).ok, caption).toBe(false);
   });
 });

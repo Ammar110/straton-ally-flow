@@ -97,10 +97,24 @@ export interface DriveStatus {
   chunkBytes: number;
 }
 
-export interface LegacyImportResult {
-  scanned: number;
-  found: number;
-  added: number;
-  alreadyImported: number;
-  truncated: boolean;
+/** What the server is doing about the old drive's files. Which fields are there depends on the state. */
+export interface LegacyImport {
+  state: 'idle' | 'scanning' | 'ready' | 'importing' | 'done' | 'error';
+  scanned?: number;
+  truncated?: boolean;
+  database?: boolean;
+  files?: number;
+  photos?: number;
+  folders?: number;
+  notes?: number;
+  alreadyImported?: number;
+  fileNames?: string[];
+  photoNames?: string[];
+  problems?: string[];
+  problemCount?: number;
+  done?: number;
+  total?: number;
+  added?: number;
+  moved?: number;
+  error?: string;
 }

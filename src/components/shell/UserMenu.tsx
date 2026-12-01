@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { LogOut, Settings } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -10,6 +11,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { StatusDialog, StatusMenuItems } from '@/features/chat/components/StatusMenu';
+import { PRESENCE_LABEL, PresenceDot, usePresence } from '@/features/chat/presence';
 import { useAuth } from '@/hooks/useAuth';
 import { signOut } from '@/lib/auth';
 import { roleLabel } from '@/lib/permissions';
@@ -24,6 +27,8 @@ export function initials(name: string | undefined): string {
 export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const presence = usePresence(user?.id);
+  const [editing, setEditing] = useState(false);
   if (!user) return null;
 
   const handleSignOut = async () => {
@@ -32,12 +37,13 @@ export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
   };
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label="Account menu"
-          className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Avatar className="h-8 w-8">
             {user.avatarUrl ? <AvatarImage src={user.avatarUrl} alt="" /> : null}
@@ -45,6 +51,7 @@ export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
               {initials(user.fullName)}
             </AvatarFallback>
           </Avatar>
+          <PresenceDot userId={user.id} className="absolute -bottom-0.5 -right-0.5" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={side} align="end" className="w-60">
@@ -53,6 +60,7 @@ export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{user.fullName}</p>
               <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+              <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground"><PresenceDot userId={user.id} /> {PRESENCE_LABEL[presence]}</p>
             </div>
             <Badge variant="secondary" className="shrink-0 text-[10px]">
               {roleLabel(user.accessRole)}
@@ -60,6 +68,7 @@ export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <StatusMenuItems onEdit={() => setEditing(true)} />
         <DropdownMenuItem asChild>
           <Link to={getSettingsHref(user)} className="cursor-pointer">
             <Settings className="mr-2 h-4 w-4" />
@@ -73,5 +82,7 @@ export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    {editing ? <StatusDialog onClose={() => setEditing(false)} /> : null}
+    </>
   );
 }

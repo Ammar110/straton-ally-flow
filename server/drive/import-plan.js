@@ -4,7 +4,23 @@ import { createHash } from 'node:crypto';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOTE_COLORS = new Set(['yellow', 'blue', 'green', 'pink', 'violet']);
 const DIRECT_UPLOAD = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})_(.+)$/i;
-const CHUNKED_UPLOAD = /^chunked_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
+// The second form is what browsers made when the old app was opened over http://.
+const CHUNKED_UPLOAD = /^chunked_(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\d{13}-[01](?:\.\d+)?(?:e-\d+)?)\.part$/i;
+/** The only kinds the old app's library turned into compressed photos, which have no file name of their own. */
+const PHOTO_NAME = /^[^\n]{1,250}\.(?:png|jpe?g)$/i;
+
+/**
+ * Is this the caption the old app gave a file? It used the name, but its
+ * library read captions as Markdown and dropped marks such as __ and **.
+ */
+export function captionFits(caption, name) {
+  const have = [...String(caption ?? '').trim()];
+  const want = [...String(name ?? '').trim()];
+  if (have.length === 0 || have.length * 2 < want.length) return false;
+  let i = 0;
+  for (const c of want) if (c === have[i]) i += 1;
+  return i === have.length;
+}
 
 /** A name the new drive accepts, as close to the original as possible. */
 export function cleanName(name) {
@@ -118,7 +134,8 @@ export function planImport(old) {
 export function checkFile(file, found) {
   if (!found?.location) return { ok: false, reason: 'not found in Saved Messages' };
   // The old app used the file name as caption. A different one means this id belongs to something else.
-  if ((found.caption ?? '').trim() !== String(file.original_name).trim()) return { ok: false, reason: 'the Telegram message is a different file' };
+  const stored = DIRECT_UPLOAD.exec(found.storedName ?? '');
+  if (!captionFits(found.caption, file.original_name) && stored?.[2] !== file.original_name) return { ok: false, reason: 'the Telegram message is a different file' };
   if (found.location.compressedPhoto) return { ok: true, size: found.location.size, mime_type: 'image/jpeg', compressed: true };
   if (found.location.size !== file.size) return { ok: false, reason: `size differs: ${file.size} recorded, ${found.location.size} in Telegram` };
   return { ok: true, size: file.size, mime_type: file.mime_type, compressed: false };
@@ -133,22 +150,28 @@ function legacyId(messageId) {
 }
 
 /**
- * Recognizes files uploaded by zubbicodes/TelegramDrive without its SQLite DB.
- * Its temporary document name is a strong signature; a caption alone is not,
- * so personal Saved Messages and compressed photos are deliberately ignored.
+ * Recognizes files the old TelegramDrive uploaded, without its database. The
+ * temporary name it gave documents is a strong signature. Its compressed
+ * photos have no name, only a caption that looks like one: those are reported
+ * separately, and imported only when the admin has looked at them.
  */
 export function legacyFileFromMessage(message) {
+  if (message?.forwarded) return null; // the old app never forwarded anything
   const caption = String(message?.caption ?? '').trim();
   const storedName = String(message?.storedName ?? '');
   const direct = DIRECT_UPLOAD.exec(storedName);
-  const signed = (direct && direct[2] === caption) || (CHUNKED_UPLOAD.test(storedName) && caption.length > 0);
-  if (!signed || !Number.isSafeInteger(message?.messageId) || message.messageId < 1 || Number(message?.size) < 1) return null;
+  let name = null;
+  if (message?.photo) name = PHOTO_NAME.test(caption) ? caption : null;
+  else if (direct && captionFits(caption, direct[2])) name = direct[2];
+  else if (CHUNKED_UPLOAD.test(storedName) && caption) name = caption;
+  if (!name || !Number.isSafeInteger(message.messageId) || message.messageId < 1 || !(Number(message.size) >= 1)) return null;
   return {
     id: legacyId(message.messageId),
     folder_id: null,
-    name: cleanName(caption),
+    name: cleanName(name),
     size: Number(message.size),
-    mime_type: message.mimeType || null,
+    // Files sent in pieces lost their type; the name tells.
+    mime_type: message.photo ? 'image/jpeg' : message.mimeType === 'application/octet-stream' ? null : message.mimeType || null,
     uploaded_by: 'Old drive',
     created_at: parseOldDate(message.createdAt),
     message_id: message.messageId,

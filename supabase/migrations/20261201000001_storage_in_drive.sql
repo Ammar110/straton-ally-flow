@@ -10,6 +10,16 @@
 -- "/drive/<id>" is a file stored here; any other path is an older file still
 -- in Supabase Storage.
 
+-- Later migrations replaced parts of this one. Running it on top of them would undo them.
+DO $superseded$ DECLARE unlimited boolean := false; BEGIN
+  IF to_regprocedure('private.drive_attachment_limit(text)') IS NOT NULL THEN
+    EXECUTE $q$SELECT private.drive_attachment_limit('chat') IS NULL$q$ INTO unlimited;
+  END IF;
+  IF unlimited THEN
+    RAISE EXCEPTION 'File storage is already newer than this migration (20261202000001 is applied). Nothing was changed.';
+  END IF;
+END $superseded$;
+
 -- ---------------------------------------------------------------------
 -- Tables
 -- ---------------------------------------------------------------------

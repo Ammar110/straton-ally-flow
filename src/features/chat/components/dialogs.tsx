@@ -92,7 +92,7 @@ export function PeoplePicker({
                 aria-pressed={active}
                 className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-muted/60"
               >
-                <PersonAvatar person={person} className="h-6 w-6 rounded" />
+                <PersonAvatar person={person} className="h-6 w-6 rounded" presence />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium">{person.full_name}</span>
                   <span className="block truncate text-[11px] text-muted-foreground">{person.designation ?? person.email}</span>
@@ -187,7 +187,7 @@ export function NewChannelDialog({ open, onOpenChange }: { open: boolean; onOpen
               <Label htmlFor="channel-private" className="text-[13px]">
                 Make private
               </Label>
-              <p className="text-[12px] text-muted-foreground">Only invited people can see or join it.</p>
+              <p className="text-[12px] text-muted-foreground">{isPrivate ? 'Only invited people can see or join it.' : 'Everyone in the company is added to a public channel.'}</p>
             </div>
             <Switch id="channel-private" checked={isPrivate} onCheckedChange={setIsPrivate} />
           </div>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createHuddleService } from './chat-huddle.js';
+import { createJamService } from './chat-jam.js';
 
 const channelId = '29a570c0-1bce-4b5c-8742-94dbfa758425';
 
@@ -35,7 +35,7 @@ function service({ member = true, archived = false, authenticated = true, room =
       },
     },
   };
-  const huddle = createHuddleService({
+  const jam = createJamService({
     url: 'wss://example.livekit.cloud',
     apiKey: 'test-key',
     apiSecret: 'test-secret',
@@ -49,29 +49,29 @@ function service({ member = true, archived = false, authenticated = true, room =
       async rpc(name, args) { announcements.push({ name, args }); return { data: true, error: null }; },
     },
   });
-  return { huddle, created, announcements };
+  return { jam, created, announcements };
 }
 
 test('rejects missing or invalid user credentials', async () => {
-  const { huddle } = service({ authenticated: false });
+  const { jam } = service({ authenticated: false });
   const res = response();
-  await huddle.join(request('invalid'), res);
+  await jam.join(request('invalid'), res);
   assert.equal(res.code, 401);
 });
 
 test('rejects nonmembers and archived conversations', async () => {
   const nonmember = response();
-  await service({ member: false }).huddle.join(request(), nonmember);
+  await service({ member: false }).jam.join(request(), nonmember);
   assert.equal(nonmember.code, 403);
   const archived = response();
-  await service({ archived: true }).huddle.join(request(), archived);
+  await service({ archived: true }).jam.join(request(), archived);
   assert.equal(archived.code, 404);
 });
 
 test('creates an eight-person room and issues a token scoped to that room', async () => {
-  const { huddle, created } = service();
+  const { jam, created } = service();
   const res = response();
-  await huddle.join(request(), res);
+  await jam.join(request(), res);
   assert.equal(res.code, 200);
   assert.equal(created.length, 1);
   assert.equal(created[0].name, `flow-${channelId}`);
@@ -84,35 +84,35 @@ test('creates an eight-person room and issues a token scoped to that room', asyn
 });
 
 test('reports active participant count only to members', async () => {
-  const { huddle } = service({ room: { sid: 'RM_live', numParticipants: 3 } });
+  const { jam } = service({ room: { sid: 'RM_live', numParticipants: 3 } });
   const res = response();
-  await huddle.status(request(), res);
+  await jam.status(request(), res);
   assert.deepEqual(res.body, { active: true, participants: 3, roomSid: 'RM_live', maxParticipants: 8 });
 });
 
 test('an invitation only joins the same active room', async () => {
-  const { huddle } = service({ room: { sid: 'RM_live', numParticipants: 1 } });
+  const { jam } = service({ room: { sid: 'RM_live', numParticipants: 1 } });
   const expired = response();
-  await huddle.join(request('valid', { expectedRoomSid: 'RM_old' }), expired);
+  await jam.join(request('valid', { expectedRoomSid: 'RM_old' }), expired);
   assert.equal(expired.code, 410);
   const live = response();
-  await huddle.join(request('valid', { expectedRoomSid: 'RM_live' }), live);
+  await jam.join(request('valid', { expectedRoomSid: 'RM_live' }), live);
   assert.equal(live.code, 200);
 });
 
 test('invites only after the authenticated starter is connected', async () => {
-  const { huddle, announcements } = service({
+  const { jam, announcements } = service({
     room: { sid: 'RM_live', numParticipants: 1 },
     participants: [{ identity: '12dc7bbd-8148-4f42-b2c6-71822eb0670b' }],
   });
   const res = response();
-  await huddle.announce(request(), res);
+  await jam.announce(request(), res);
   assert.deepEqual(res.body, { announced: true, roomSid: 'RM_live' });
   assert.equal(announcements.length, 1);
   assert.equal(announcements[0].name, 'announce_chat_huddle');
   const outsider = service({ room: { sid: 'RM_live', numParticipants: 1 }, participants: [] });
   const denied = response();
-  await outsider.huddle.announce(request(), denied);
+  await outsider.jam.announce(request(), denied);
   assert.equal(denied.code, 409);
   assert.equal(outsider.announcements.length, 0);
 });

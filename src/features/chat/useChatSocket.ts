@@ -1,9 +1,10 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import { io, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { chatKeys, useMyChannels } from './api';
+import { presenceStore } from './presence';
 
 type ActivityKind = 'typing' | 'audio' | 'video';
 
@@ -37,7 +38,35 @@ const TYPING_IDLE_MS = 2_500;
 const TYPING_REPEAT_MS = 1_500;
 const ACTIVITY_STALE_MS = 9_000;
 const RECORDING_HEARTBEAT_MS = 3_000;
+/** Without any input for this long somebody is away, as in other chat apps. */
+const AWAY_AFTER_MS = 10 * 60_000;
 const ChatSocketContext = createContext<{ socket: Socket | null; activities: ActiveActivity[] }>({ socket: null, activities: [] });
+
+/** Tells the server when this person stops and starts using Flow. */
+function watchActivity(socket: Socket) {
+  let lastInput = Date.now();
+  let active = true;
+  const report = (force = false) => {
+    const now = Date.now() - lastInput < AWAY_AFTER_MS;
+    if (now === active && !force) return;
+    active = now;
+    if (socket.connected) socket.emit('presence:set', { active });
+  };
+  const onInput = () => {
+    lastInput = Date.now();
+    if (!active) report();
+  };
+  const onConnect = () => report(true);
+  const events = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus'] as const;
+  events.forEach((e) => window.addEventListener(e, onInput, { passive: true }));
+  socket.on('connect', onConnect);
+  const timer = setInterval(() => report(), 30_000);
+  return () => {
+    events.forEach((e) => window.removeEventListener(e, onInput));
+    socket.off('connect', onConnect);
+    clearInterval(timer);
+  };
+}
 
 /** Shared connection and activity feed for the chat sidebar and open conversation. */
 export function ChatSocketProvider({ children }: { children: ReactNode }) {
@@ -51,15 +80,10 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const token = session?.access_token;
 
   useEffect(() => {
-    if (!chatOpen || !token) return;
-    const url = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim() || window.location.origin;
-    const connection = io(url, {
-      auth: { token },
-      transports: ['websocket'],
-      autoConnect: false,
-      reconnectionDelay: 1_000,
-      reconnectionDelayMax: 5_000,
-    });
+    if (!token) return;
+    let cancelled = false;
+    let connection: Socket | null = null;
+    let stopWatching = () => {};
     const onMessage = (message: MessageEvent) => {
       if (!message?.channelId || !message.messageId) return;
       void queryClient.invalidateQueries({ queryKey: chatKeys.messages(message.channelId) });
@@ -79,24 +103,49 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
     const onLegacyTyping = (event: LegacyTypingEvent) => {
       if (typeof event?.typing === 'boolean') onActivity({ ...event, kind: 'typing', active: event.typing });
     };
-    const onDisconnect = () => setActivityMap(new Map());
-    connection.on('chat:message', onMessage);
-    connection.on('chat:activity', onActivity);
-    connection.on('chat:typing', onLegacyTyping);
-    connection.on('disconnect', onDisconnect);
-    setConnectionState({ token, socket: connection });
-    connection.connect();
-    return () => {
-      connection.off('chat:message', onMessage);
-      connection.off('chat:activity', onActivity);
-      connection.off('chat:typing', onLegacyTyping);
-      connection.off('disconnect', onDisconnect);
-      connection.disconnect();
+    const onDisconnect = () => {
       setActivityMap(new Map());
+      presenceStore.clear();
     };
-  }, [chatOpen, token, queryClient, user?.id]);
+    const url = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim() || window.location.origin;
+    // Loaded when needed, so the sign-in and public pages stay small.
+    void import('socket.io-client').then(({ io }) => {
+      if (cancelled) return;
+      connection = io(url, {
+        auth: { token },
+        transports: ['websocket'],
+        autoConnect: false,
+        reconnectionDelay: 1_000,
+        reconnectionDelayMax: 5_000,
+      });
+      connection.on('presence:state', (all: Record<string, unknown>) => presenceStore.replace(all ?? {}));
+      connection.on('presence:update', (event: { userId?: string; state?: unknown }) => event?.userId && presenceStore.set(event.userId, event.state));
+      stopWatching = watchActivity(connection);
+      connection.on('chat:message', onMessage);
+      connection.on('chat:activity', onActivity);
+      connection.on('chat:typing', onLegacyTyping);
+      connection.on('disconnect', onDisconnect);
+      setConnectionState({ token, socket: connection });
+      connection.connect();
+    });
+    return () => {
+      cancelled = true;
+      stopWatching();
+      connection?.off('chat:message', onMessage);
+      connection?.off('chat:activity', onActivity);
+      connection?.off('chat:typing', onLegacyTyping);
+      connection?.off('disconnect', onDisconnect);
+      connection?.disconnect();
+      setActivityMap(new Map());
+      // Who is online is kept until the next connection says otherwise: a new token is not a departure.
+    };
+  }, [token, queryClient, user?.id]);
 
-  const socket = chatOpen && connectionState?.token === token ? connectionState.socket : null;
+  useEffect(() => {
+    if (!token) presenceStore.clear();
+  }, [token]);
+
+  const socket = chatOpen && connectionState && connectionState.token === token ? connectionState.socket : null;
   const channelIds = (channels ?? []).map((channel) => channel.id).sort().join(',');
 
   useEffect(() => {
