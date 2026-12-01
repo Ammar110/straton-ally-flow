@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
-import { useAttachmentLink, type AttachmentLink } from '@/features/drive/attachments';
+import { attachmentId, getAttachmentLink, useAttachmentLink, type AttachmentLink } from '@/features/drive/attachments';
 import { uploadChatFile } from './uploadChatFile';
 import type { ChannelSummary, ChatMessage, DirectoryPerson, SearchHit } from './types';
 
@@ -177,6 +177,11 @@ async function legacyFileLink(path: string): Promise<AttachmentLink> {
 
 export const useFileLink = (path: string) => useAttachmentLink(path, legacyFileLink);
 
+export const getChatFileLink = (path: string) => {
+  const id = attachmentId(path);
+  return id ? getAttachmentLink(id) : legacyFileLink(path);
+};
+
 // ------------------------------------------------------------------ cache helpers
 
 type MessagePages = InfiniteData<ChatMessage[], string | null>;
@@ -240,6 +245,7 @@ export interface SendInput {
   mentions: string[];
   parentId?: string | null;
   files?: File[];
+  metadata?: Record<string, unknown>;
   onUploadProgress?: (fileName: string, percent: number) => void;
 }
 
@@ -328,7 +334,7 @@ export function useSendMessage() {
   const { user } = useAuth();
 
   return useMutation({
-    mutationFn: async ({ channelId, body, mentions, parentId, files = [], onUploadProgress }: SendInput) => {
+    mutationFn: async ({ channelId, body, mentions, parentId, files = [], metadata = {}, onUploadProgress }: SendInput) => {
       let inserted: ChatMessage | null = null;
       try {
         // Files first: if one can't be stored, nothing is posted and the composer keeps everything.
@@ -354,7 +360,7 @@ export function useSendMessage() {
             body,
             mentions,
             parent_id: parentId ?? null,
-            metadata: files.length > 0 ? { attachment_count: files.length } : {},
+            metadata: { ...metadata, ...(files.length > 0 ? { attachment_count: files.length } : {}) },
           }).select(MESSAGE_COLUMNS).single(),
         );
 

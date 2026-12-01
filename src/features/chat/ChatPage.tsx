@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pin, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -33,6 +33,7 @@ import { PersonAvatar } from './components/PersonAvatar';
 import { ThreadPane } from './components/ThreadPane';
 import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
+import { PinnedMessagesDialog } from './components/MessageToolsDialogs';
 import { useHuddleStatus, type HuddleTarget } from './huddle-api';
 
 const HuddleSession = lazy(() => import('./Huddle').then((module) => ({ default: module.HuddleSession })));
@@ -122,6 +123,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const leave = useLeaveChannel();
   const updateMembership = useUpdateMembership();
   const [addOpen, setAddOpen] = useState(false);
+  const [pinsOpen, setPinsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('messages');
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
 
@@ -228,6 +230,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
 
   return (
     <div className="flex h-full min-h-0">
+      {pinsOpen ? <PinnedMessagesDialog channelId={channelId} onClose={() => setPinsOpen(false)} /> : null}
       <section className="flex min-w-0 flex-1 flex-col" aria-label={title}>
         {/* channel header */}
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
@@ -258,6 +261,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           ) : null}
 
           <div className="ml-auto flex items-center gap-0.5">
+            {isMember ? <HeaderButton label="Pinned messages" onClick={() => setPinsOpen(true)}><Pin className="h-4 w-4" /></HeaderButton> : null}
             {isMember && dmMembersReady && !inactiveDm ? (
               <button type="button" onClick={() => onStartHuddle({ channelId, title, expectedRoomSid: huddleStatus.data?.roomSid ?? undefined, announceOnConnect: !huddleStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition', huddleStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'bg-muted text-foreground hover:bg-muted/70')} aria-label={huddleStatus.data?.active ? `Join huddle, ${huddleStatus.data.participants} people inside` : 'Start huddle'}>
                 <Headphones className="h-4 w-4" />

@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronDown, Compass, Hash, Lock, Plus, Search, SquarePen, UserX } from 'lucide-react';
+import { Bookmark, ChevronDown, Compass, Hash, Lock, Plus, Search, SquarePen, UserX } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -11,6 +11,7 @@ import { channelLabel, isReadOnlyDm } from '../format';
 import type { ChannelSummary } from '../types';
 import { openChatDialog } from './dialogs';
 import { PersonAvatar } from './PersonAvatar';
+import { SavedMessagesDialog } from './MessageToolsDialogs';
 
 export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { user } = useAuth();
@@ -20,6 +21,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
   const activities = useChatActivities();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [showAllDms, setShowAllDms] = useState(false);
+  const [savedOpen, setSavedOpen] = useState(false);
   const isAdmin = user?.accessRole === 'admin';
 
   const activityByChannel = useMemo(() => {
@@ -81,6 +83,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
 
   return (
     <nav aria-label="Channels" className="w-full min-w-0 overflow-hidden pl-2 pr-3 pb-4 pt-2">
+      {savedOpen ? <SavedMessagesDialog onClose={() => setSavedOpen(false)} /> : null}
       <div className="flex min-w-0 items-center gap-1">
         <button
           type="button"
@@ -101,6 +104,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
           <SquarePen className="h-3.5 w-3.5" />
         </button>
       </div>
+      <button type="button" onClick={() => setSavedOpen(true)} className="mt-2 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-sidebar-foreground hover:bg-sidebar-accent/60"><Bookmark className="h-4 w-4 text-muted-foreground" />Saved messages</button>
 
       {isLoading || directoryLoading ? (
         <div className="mt-4 space-y-2 px-2" aria-busy="true">
