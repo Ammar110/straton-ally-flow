@@ -12,7 +12,7 @@ import type { ChannelSummary } from '../types';
 import { ChatRowMenu } from './ChatRowMenu';
 import { openChatDialog } from './dialogs';
 import { PersonAvatar } from './PersonAvatar';
-import { StatusEmoji } from '../presence';
+import { InJamMark, StatusEmoji, useInJam } from '../presence';
 import { SavedMessagesDialog } from './MessageToolsDialogs';
 
 export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void }) {
@@ -201,6 +201,8 @@ function ChannelRow({
   const { byId } = useDirectory();
   const unread = channel.unread_count > 0 && !active;
   const otherIds = (channel.dm_user_ids ?? []).filter((id) => id !== user?.id);
+  const person = channel.kind === 'dm' && otherIds.length === 1 && !inactive ? otherIds[0] : null;
+  const inJam = useInJam(person);
   const activityText = activity ? `${activity.parentId ? 'Thread · ' : ''}${activityLabel(activity, byId)}${activity.kind === 'typing' ? '…' : ''}` : null;
 
   return (
@@ -208,7 +210,7 @@ function ChannelRow({
       to={`/chat/${channel.id}`}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      aria-label={`${label}${inactive ? ', deactivated' : ''}${activityText ? `. ${activityText}` : ''}`}
+      aria-label={`${label}${inactive ? ', deactivated' : ''}${inJam ? ', in a Jam' : ''}${activityText ? `. ${activityText}` : ''}`}
       title={label}
       className={cn(
         'flex min-h-8 min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md px-2 py-1 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -232,7 +234,7 @@ function ChannelRow({
         <Hash className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
       <span className="min-w-0 flex-1 overflow-hidden">
-        <span className={cn('flex min-w-0 items-center gap-1.5', unread && 'font-semibold text-foreground')}><span className="truncate">{label}</span>{channel.kind === 'dm' && otherIds.length === 1 && !inactive ? <StatusEmoji userId={otherIds[0]} className="text-[12px]" /> : null}</span>
+        <span className={cn('flex min-w-0 items-center gap-1.5', unread && 'font-semibold text-foreground')}><InJamMark userId={person} /><span className="truncate">{label}</span>{person ? <StatusEmoji userId={person} className="text-[12px]" /> : null}</span>
         {activityText ? <span className="flex items-center gap-1 truncate text-[11px] text-primary"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse" /><span className="truncate">{activityText}</span></span> : null}
       </span>
       {inactive ? <UserX className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" /> : null}

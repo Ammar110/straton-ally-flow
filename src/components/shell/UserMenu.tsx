@@ -12,7 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { StatusDialog, StatusMenuItems } from '@/features/chat/components/StatusMenu';
-import { PRESENCE_LABEL, PresenceDot, usePresence } from '@/features/chat/presence';
+import { InJamMark, PRESENCE_LABEL, PresenceDot, usePresence } from '@/features/chat/presence';
 import { useAuth } from '@/hooks/useAuth';
 import { signOut } from '@/lib/auth';
 import { roleLabel } from '@/lib/permissions';
@@ -58,7 +58,7 @@ export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
         <DropdownMenuLabel className="font-normal">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium">{user.fullName}</p>
+              <p className="flex items-center gap-1.5 text-sm font-medium"><InJamMark userId={user.id} /><span className="truncate">{user.fullName}</span></p>
               <p className="truncate text-xs text-muted-foreground">{user.email}</p>
               <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground"><PresenceDot userId={user.id} /> {PRESENCE_LABEL[presence]}</p>
             </div>

@@ -51,7 +51,7 @@ export const STATUS_EMOJI = [
 ];
 
 /** Focus mode: a status others see, with notifications paused for as long. */
-export const FOCUS = { emoji: '🎧', text: 'Focusing' };
+export const FOCUS = { emoji: '🎯', text: 'Focusing' };
 export const FOCUS_CHOICES: EndChoice[] = ['30m', '1h', '2h', '4h', 'tomorrow'];
 export const PAUSE_CHOICES: EndChoice[] = ['30m', '1h', '2h', '4h', 'tomorrow'];
 export const CLEAR_CHOICES: EndChoice[] = ['never', '30m', '1h', '4h', 'today', 'week'];

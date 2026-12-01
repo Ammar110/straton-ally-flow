@@ -14,7 +14,7 @@ import { dayLabel, formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames 
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
-import { StatusEmoji } from '../presence';
+import { InJamMark, StatusEmoji } from '../presence';
 import { extractPreviewUrls } from '../link-preview';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { DeliveryTicks, ViewCount } from './MessageReceipts';
@@ -146,6 +146,7 @@ function RegularMessageItem({
       <div className="min-w-0 flex-1">
         {!compact ? (
           <div className="flex items-baseline gap-2">
+            {message.author_kind === 'user' ? <InJamMark userId={message.user_id} className="-mr-0.5 self-center" /> : null}
             <span className="text-[14px] font-semibold leading-5">{authorName}</span>
             {message.author_kind === 'user' ? <StatusEmoji userId={message.user_id} className="self-center" /> : null}
             {isAssistant ? (

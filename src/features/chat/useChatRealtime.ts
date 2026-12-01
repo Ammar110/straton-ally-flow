@@ -12,9 +12,10 @@ const db = supabase as any;
  * One subscription for the whole chat area. Postgres changes on `messages`
  * are RLS-checked by Supabase Realtime, so each user only receives rows of
  * channels they can read. Reactions arrive as UPDATEs (the `reactions`
- * column is kept in sync by a trigger).
+ * column is kept in sync by a trigger). The scope is part of the topic: two
+ * parts of Flow must not share one, or the end of the first ends the second.
  */
-export function useChatRealtime() {
+export function useChatRealtime(scope = 'chat') {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -60,7 +61,7 @@ export function useChatRealtime() {
     };
 
     const channel = supabase
-      .channel(`chat:${user.id}`)
+      .channel(`${scope}:${user.id}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
         const row = payload.new as ChatMessage;
         refreshChannels();
@@ -80,5 +81,5 @@ export function useChatRealtime() {
       clearTimeout(channelsTimer);
       void supabase.removeChannel(channel);
     };
-  }, [queryClient, user]);
+  }, [queryClient, user, scope]);
 }

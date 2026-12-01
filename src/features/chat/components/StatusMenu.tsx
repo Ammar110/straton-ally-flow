@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { BellOff, Bell, Headphones, SmilePlus, UserCheck, UserMinus, X } from 'lucide-react';
+import { BellOff, Bell, SmilePlus, Target, UserCheck, UserMinus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -47,13 +47,13 @@ export function StatusMenuItems({ onEdit }: { onEdit: () => void }) {
       </DropdownMenuItem>
       {inFocus ? (
         <DropdownMenuItem onSelect={() => set({ focus: false, dnd_until: null, emoji: '', text: '', clears_at: null }, 'Focus mode is off')}>
-          <Headphones className="mr-2 h-4 w-4 text-primary" /> Turn off focus mode
+          <Target className="mr-2 h-4 w-4 text-primary" /> Turn off focus mode
           <span className="ml-auto pl-2 text-[11px] text-muted-foreground">{untilLabel(status.pausedUntil)}</span>
         </DropdownMenuItem>
       ) : (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
-            <Headphones className="mr-2 h-4 w-4" /> Focus mode
+            <Target className="mr-2 h-4 w-4" /> Focus mode
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-60">
             <p className="px-2 py-1.5 text-[12px] text-muted-foreground">No sounds, calls or popups. Others see that you are focusing.</p>

@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pencil, Pin, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pencil, Pin, Search, Star, Target, UserPlus, UserX, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -37,11 +37,10 @@ import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
 import { PinnedMessagesDialog } from './components/MessageToolsDialogs';
 import { invitedRoom } from './jam-invite';
-import { PRESENCE_LABEL, PresenceDot, StatusEmoji, statusTitle, untilLabel, usePresence, useStatus } from './presence';
-import { useJamStatus, type JamTarget } from './jam-api';
+import { InJamMark, PRESENCE_LABEL, PresenceDot, StatusEmoji, statusTitle, untilLabel, usePresence, useStatus } from './presence';
+import { useJamStatus } from './jam-api';
+import { startJam, useJam } from './jam-store';
 import { useDriveStatus } from '@/features/drive/api';
-
-const JamSession = lazy(() => import('./Jam').then((module) => ({ default: module.JamSession })));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -49,7 +48,6 @@ const db = supabase as any;
 export default function ChatPage() {
   useChatRealtime();
   const { channelId } = useParams();
-  const [jam, setJam] = useState<JamTarget | null>(null);
   const { data: channels, isLoading } = useMyChannels();
   const joiningDefaults = useEnsureDefaultChannels(channels);
 
@@ -71,8 +69,7 @@ export default function ChatPage() {
   return (
     <>
       <ChatDialogsHost />
-      <ChannelView key={channelId} channelId={channelId} onStartJam={setJam} />
-      {jam ? <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center gap-2 bg-background/90 text-sm text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin text-primary" />Opening Jam…</div>}><JamSession key={jam.channelId} target={jam} onLeave={() => setJam(null)} /></Suspense> : null}
+      <ChannelView key={channelId} channelId={channelId} />
     </>
   );
 }
@@ -106,7 +103,7 @@ function useEnsureDefaultChannels(channels: ChannelSummary[] | undefined) {
   return state === 'running';
 }
 
-function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam: (target: JamTarget) => void }) {
+function ChannelView({ channelId }: { channelId: string }) {
   const { user } = useAuth();
   const socket = useChatSocket();
   const activities = useChatActivities();
@@ -115,6 +112,15 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
   const [searchParams, setSearchParams] = useSearchParams();
   const threadId = searchParams.get('thread') ?? undefined;
   const [selectedThreadParent, setSelectedThreadParent] = useState<ChatMessage | null>(null);
+  // Changes each time the conversation is opened, also by clicking it again while it is open.
+  // Opening and closing a thread, and going back, leave the messages where they are.
+  const navigationType = useNavigationType();
+  const opened = useRef({ seen: location.key, key: location.key });
+  if (opened.current.seen !== location.key) {
+    const moved = location.hash.startsWith('#m-')
+      || (navigationType !== 'POP' && !threadId && !(location.state as { keepScroll?: boolean } | null)?.keepScroll);
+    opened.current = { seen: location.key, key: moved ? location.key : opened.current.key };
+  }
   const highlightId = location.hash.startsWith('#m-') ? location.hash.slice(3) : undefined;
 
   const { data: channels } = useMyChannels();
@@ -145,6 +151,8 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
   const driveStatus = useDriveStatus();
   const composerRef = useRef<ComposerHandle>(null);
   const invitedRoomSid = invitedRoom(searchParams);
+  const jam = useJam();
+  const inThisJam = jam?.target.channelId === channelId;
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && dmMembersReady && !inactiveDm && (meta?.posting_policy !== 'managers' || isPrivileged);
   const dropZone = useFileDropZone({
@@ -156,7 +164,7 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
 
   useEffect(() => {
     if (!invitedRoomSid || !isMember || !meta || !dmMembersReady || inactiveDm) return;
-    onStartJam({ channelId, title: channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id), expectedRoomSid: invitedRoomSid });
+    startJam({ channelId, title: channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id), expectedRoomSid: invitedRoomSid });
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
       next.delete('huddle');
@@ -164,7 +172,7 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
       next.delete('room');
       return next;
     }, { replace: true });
-  }, [invitedRoomSid, isMember, meta, dmMembersReady, inactiveDm, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, onStartJam, setSearchParams]);
+  }, [invitedRoomSid, isMember, meta, dmMembersReady, inactiveDm, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, setSearchParams]);
   const otherActivity = useMemo(() => {
     const best = new Map<string, (typeof activities)[number]>();
     for (const activity of activities) {
@@ -222,7 +230,7 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
     },
     [setSearchParams],
   );
-  const closeThread = useCallback(() => setSearchParams((p) => (p.delete('thread'), p)), [setSearchParams]);
+  const closeThread = useCallback(() => setSearchParams((p) => (p.delete('thread'), p), { state: { keepScroll: true } }), [setSearchParams]);
   const selectTab = useCallback((tab: string) => {
     setActiveTab(tab);
     if (tab !== 'messages') closeThread();
@@ -272,6 +280,7 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
           ) : (
             <Hash className="h-4 w-4 text-muted-foreground" aria-hidden />
           )}
+          {isDm && dmOthers.length === 1 && !inactiveDm ? <InJamMark userId={dmOthers[0]} /> : null}
           <h2 className="truncate text-[14px] font-semibold">{title}</h2>
           {isDm && dmOthers.length === 1 && !inactiveDm ? <DmStatus userId={dmOthers[0]} /> : null}
           {inactiveDm && user?.accessRole === 'admin' ? (
@@ -284,9 +293,9 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
           <div className="ml-auto flex items-center gap-0.5">
             {isMember ? <HeaderButton label="Pinned messages" className="hidden sm:flex" onClick={() => setPinsOpen(true)}><Pin className="h-4 w-4" /></HeaderButton> : null}
             {isMember && dmMembersReady && !inactiveDm ? (
-              <button type="button" onClick={() => onStartJam({ channelId, title, expectedRoomSid: jamStatus.data?.roomSid ?? undefined, announceOnConnect: !jamStatus.data?.active })} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium transition-colors', jamStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} aria-label={jamStatus.data?.active ? `Join Jam, ${jamStatus.data.participants} people inside` : 'Start Jam'}>
+              <button type="button" onClick={() => startJam({ channelId, title, expectedRoomSid: jamStatus.data?.roomSid ?? undefined, announceOnConnect: !jamStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium transition-colors', inThisJam || jamStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} aria-label={inThisJam ? 'Open the Jam you are in' : jamStatus.data?.active ? `Join Jam, ${jamStatus.data.participants} people inside` : 'Start Jam'}>
                 <Headphones className="h-4 w-4" />
-                <span className="hidden sm:inline">{jamStatus.data?.active ? 'Join Jam' : 'Jam'}</span>
+                <span className="hidden sm:inline">{inThisJam ? 'In Jam' : jamStatus.data?.active ? 'Join Jam' : 'Jam'}</span>
                 {jamStatus.data?.active ? <span className="rounded-md bg-emerald-500/15 px-1.5 tabular-nums">{jamStatus.data.participants}</span> : null}
               </button>
             ) : null}
@@ -320,6 +329,7 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
                       return (
                         <li key={m.user_id} className="flex items-center gap-2 rounded px-2 py-1.5">
                           <PersonAvatar tinted person={person} className="h-6 w-6 rounded" presence />
+                          <InJamMark userId={m.user_id} />
                           <span className="min-w-0 truncate text-[13px]">{person?.full_name ?? 'Former member'}</span>
                           <StatusEmoji userId={m.user_id} />
                           <span className="flex-1" />
@@ -432,6 +442,7 @@ function ChannelView({ channelId, onStartJam }: { channelId: string; onStartJam:
           lastReadAt={lastReadAt ?? null}
           onOpenThread={openThread}
           highlightId={highlightId}
+          openKey={opened.current.key}
           oneToOne={oneToOne}
           isMember={isMember}
         />
@@ -536,7 +547,7 @@ function PausedNotice({ userId, name }: { userId: string; name: string }) {
   if (!pausedUntil) return null;
   return (
     <p className="flex items-center gap-1.5 px-1 pb-1 text-[12px] text-muted-foreground">
-      {focus ? <Headphones className="h-3.5 w-3.5" aria-hidden /> : <BellOff className="h-3.5 w-3.5" aria-hidden />}
+      {focus ? <Target className="h-3.5 w-3.5" aria-hidden /> : <BellOff className="h-3.5 w-3.5" aria-hidden />}
       {name} {focus ? 'is in focus mode' : 'has paused notifications'} {untilLabel(pausedUntil)}.
     </p>
   );

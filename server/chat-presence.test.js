@@ -33,6 +33,37 @@ test('presence combines a person\'s connections and survives a reconnect', async
   assert.deepEqual(presence.snapshot(), {});
 });
 
+test('Jam presence combines connections and survives a reconnect', async () => {
+  const sent = [];
+  const presence = createPresence((event, data) => sent.push([event, data]), { offlineAfterMs: 30 });
+  const laptop = presence.connect('ann', '1');
+  const phone = presence.connect('ann', '2');
+
+  laptop.setJam(true);
+  phone.setJam(true);
+  laptop.setJam(false);
+  assert.deepEqual(presence.inJam(), ['ann']);
+  assert.deepEqual(sent.filter(([event]) => event === 'presence:jam'), [
+    ['presence:jam', { userId: 'ann', inJam: true }],
+  ]);
+
+  phone.end();
+  await wait(10);
+  const reconnected = presence.connect('ann', '3');
+  reconnected.setJam(true);
+  await wait(30);
+  assert.deepEqual(presence.inJam(), ['ann']);
+
+  reconnected.setJam(false);
+  assert.deepEqual(presence.inJam(), []);
+  assert.deepEqual(sent.filter(([event]) => event === 'presence:jam').at(-1), [
+    'presence:jam',
+    { userId: 'ann', inJam: false },
+  ]);
+  laptop.end();
+  reconnected.end();
+});
+
 test('a client that keeps changing its state is slowed down', () => {
   let sent = 0;
   const ann = createPresence(() => { sent += 1; }).connect('ann', '1');

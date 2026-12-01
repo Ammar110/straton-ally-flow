@@ -23,6 +23,7 @@ import { formatLink, formatSelection, type FormatAction, type FormatResult } fro
 import { useCancelScheduledMessage, useScheduleMessage, useScheduledMessages } from '../api';
 import type { DirectoryPerson } from '../types';
 import { PersonAvatar } from './PersonAvatar';
+import { InJamMark } from '../presence';
 
 /** Pseudo-person so "@assistant" shows up in mention suggestions. Never stored as a mention token. */
 const ASSISTANT_PERSON: DirectoryPerson = {
@@ -451,6 +452,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               )}
             >
               <PersonAvatar tinted person={person} assistant={person.user_id === ASSISTANT_PERSON.user_id} className="h-5 w-5 rounded" />
+              <InJamMark userId={person.user_id} />
               <span className="truncate font-medium">{person.full_name}</span>
               <span className="ml-auto truncate text-[11px] text-muted-foreground">{person.designation}</span>
             </button>

@@ -1,13 +1,21 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { Hash, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, Hash, Loader2 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useChannelMessages } from '../api';
 import { dayLabel } from '../format';
 import { messageReceipt, useChannelReaders, useSeenMarker } from '../receipts';
 import type { ChatMessage, DirectoryPerson } from '../types';
+import { cn } from '@/lib/utils';
 import { MessageItem } from './MessageItem';
 
 const GROUP_WINDOW_MS = 5 * 60_000;
+/** This close to the end somebody is reading along. */
+const NEAR_PX = 80;
+/** Further away than this a button leads back. */
+const FAR_PX = 500;
+/** What was missed while away may be loaded a moment after coming back. */
+const CATCH_UP_MS = 10_000;
+const isAway = () => document.visibilityState === 'hidden' || !document.hasFocus();
 
 export function shouldGroup(prev: ChatMessage | undefined, msg: ChatMessage) {
   if (!prev) return false;
@@ -29,6 +37,8 @@ interface MessageListProps {
   lastReadAt: string | null;
   onOpenThread: (message: ChatMessage) => void;
   highlightId?: string;
+  /** Changes each time the conversation is opened: then the newest message, or the linked one, is shown. */
+  openKey?: string;
   /** A chat between exactly two people shows ticks; everything else shows view counts. */
   oneToOne: boolean;
   isMember: boolean;
@@ -45,6 +55,7 @@ export function MessageList({
   lastReadAt,
   onOpenThread,
   highlightId,
+  openKey,
   oneToOne,
   isMember,
 }: MessageListProps) {
@@ -93,11 +104,85 @@ export function MessageList({
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  // Jump to a linked message once it is loaded.
+  const atEnd = useRef(true);
+  const [far, setFar] = useState(false);
+  const [below, setBelow] = useState(0);
+  const toNewest = useCallback(() => {
+    // column-reverse: 0 is the end.
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    atEnd.current = true;
+    setFar(false);
+    setBelow(0);
+  }, []);
+  const onScroll = () => {
+    const distance = Math.abs(scrollRef.current?.scrollTop ?? 0);
+    atEnd.current = distance < NEAR_PX;
+    setFar(distance > FAR_PX);
+    if (atEnd.current) setBelow(0);
+  };
+
+  // An opened conversation shows its newest message, whatever was read there before.
+  const linked = useRef<string>();
+  const ready = !query.isLoading && !query.isError;
+  useLayoutEffect(() => {
+    linked.current = undefined;
+    if (ready && !highlightId) toNewest();
+  }, [openKey, highlightId, ready, toNewest]);
+
+  // Or the linked message, once it is loaded. Only once: later messages must not pull the view back.
   useEffect(() => {
-    if (!highlightId) return;
-    document.getElementById(`m-${highlightId}`)?.scrollIntoView({ block: 'center' });
-  }, [highlightId, messages.length]);
+    if (!highlightId || linked.current === highlightId) return;
+    const el = document.getElementById(`m-${highlightId}`);
+    if (!el) return;
+    linked.current = highlightId;
+    el.scrollIntoView({ block: 'center' });
+    onScroll();
+  }, [openKey, highlightId, messages.length]);
+
+  // New messages: follow them when reading along, when they are one's own, and when they came while away.
+  const away = useRef({ missed: false, since: 0, returned: 0 });
+  const seen = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    const before = seen.current;
+    seen.current = new Set(messages.map((m) => m.id));
+    if (before.size === 0) return;
+    // At the end only: older pages are loaded at the beginning.
+    let first = messages.length;
+    while (first > 0 && !before.has(messages[first - 1].id)) first -= 1;
+    const added = messages.slice(first);
+    if (added.length === 0) return;
+    const others = added.filter((m) => m.user_id !== user?.id);
+    const { since, returned } = away.current;
+    const missed = since > 0 && returned > 0 && Date.now() - returned < CATCH_UP_MS
+      && others.some((m) => Date.parse(m.created_at) >= since && Date.parse(m.created_at) <= returned);
+    if (atEnd.current || others.length < added.length || missed) return toNewest();
+    if (isAway()) away.current.missed = true;
+    setBelow((n) => n + others.length);
+  }, [messages, user?.id, toNewest]);
+
+  useEffect(() => {
+    const onChange = () => {
+      const now = isAway();
+      const { since, returned, missed } = away.current;
+      const wasAway = since > 0 && returned === 0;
+      if (now === wasAway) return;
+      if (now) {
+        away.current = { missed: false, since: Date.now(), returned: 0 };
+        return;
+      }
+      away.current.returned = Date.now();
+      if (missed) toNewest();
+    };
+    if (isAway()) away.current.since = Date.now();
+    window.addEventListener('focus', onChange);
+    window.addEventListener('blur', onChange);
+    document.addEventListener('visibilitychange', onChange);
+    return () => {
+      window.removeEventListener('focus', onChange);
+      window.removeEventListener('blur', onChange);
+      document.removeEventListener('visibilitychange', onChange);
+    };
+  }, [toNewest]);
 
   if (query.isLoading) {
     return (
@@ -126,7 +211,8 @@ export function MessageList({
   return (
     // column-reverse keeps the view pinned to the newest message and
     // preserves the scroll position when older pages are prepended.
-    <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto" role="log" aria-live="polite" aria-label={`Messages in ${channelTitle}`}>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={scrollRef} onScroll={onScroll} className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto" role="log" aria-live="polite" aria-label={`Messages in ${channelTitle}`}>
       <div className="pb-2">
         <div ref={topRef} />
         {hasNextPage ? (
@@ -181,6 +267,20 @@ export function MessageList({
         ))}
         <div ref={endRef} aria-hidden />
       </div>
+    </div>
+    {far || below > 0 ? (
+      <button
+        type="button"
+        onClick={toNewest}
+        className={cn(
+          'absolute bottom-3 left-1/2 inline-flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold shadow-lg transition',
+          below > 0 ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'border border-border bg-background text-foreground hover:bg-muted',
+        )}
+      >
+        <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+        {below > 0 ? `${below} new ${below === 1 ? 'message' : 'messages'}` : 'Jump to latest'}
+      </button>
+    ) : null}
     </div>
   );
 }

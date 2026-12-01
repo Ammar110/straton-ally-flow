@@ -113,6 +113,8 @@ export function useChannelMembers(channelId: string | undefined) {
 /** Top-level messages, newest page first. Pages are stored newest -> oldest. */
 export function useChannelMessages(channelId: string) {
   return useInfiniteQuery({
+    // New messages only arrive while the chat is open. What was read before may be out of date.
+    refetchOnMount: 'always',
     queryKey: chatKeys.messages(channelId),
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) => {
@@ -134,6 +136,7 @@ export function useThread(parentId: string | undefined) {
   return useQuery({
     queryKey: chatKeys.thread(parentId ?? ''),
     enabled: Boolean(parentId),
+    refetchOnMount: 'always',
     retry: false,
     queryFn: async ({ signal }) => {
       const controller = new AbortController();
