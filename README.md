@@ -6,6 +6,8 @@
 
 Conversation members can start or join an eight-person LiveKit huddle from the chat header. Huddles offer microphone, optional camera, screen sharing, and a chat panel that writes to the existing conversation. The Node server checks Supabase membership before issuing a room-scoped access token; LiveKit Cloud carries media, so audio and video do not pass through the Node host. The header checks active room count every 15 seconds while a conversation is open. The meeting UI loads only when someone opens a huddle.
 
+Screen shares take the main stage with a fit/fill switch and fullscreen button; participant videos stay in a selectable strip. When the first participant connects, the Node server verifies their LiveKit presence and sends one invitation to every other conversation member through the existing notifications system. The notification opens that specific live room. Apply `supabase/migrations/20261130000005_chat_huddle_notifications.sql` before deploying this update, and set `SUPABASE_SERVICE_ROLE_KEY` on the Node host so it can issue invitations. Users with browser push enabled also receive a push invitation.
+
 Add these **server runtime** variables to local `.env.local` and the production Node/Docker host:
 
 ```text

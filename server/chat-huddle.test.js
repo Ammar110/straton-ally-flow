@@ -13,12 +13,13 @@ function response() {
   };
 }
 
-function request(token = 'valid') {
-  return { params: { channelId }, get(name) { return name === 'authorization' ? `Bearer ${token}` : undefined; } };
+function request(token = 'valid', body) {
+  return { params: { channelId }, body, get(name) { return name === 'authorization' ? `Bearer ${token}` : undefined; } };
 }
 
-function service({ member = true, archived = false, authenticated = true, room = null } = {}) {
+function service({ member = true, archived = false, authenticated = true, room = null, participants = [] } = {}) {
   const created = [];
+  const announcements = [];
   const actor = {
     userId: '12dc7bbd-8148-4f42-b2c6-71822eb0670b',
     name: 'Flow Member',
@@ -42,9 +43,13 @@ function service({ member = true, archived = false, authenticated = true, room =
     roomService: {
       async listRooms() { return room ? [room] : []; },
       async createRoom(options) { created.push(options); return options; },
+      async listParticipants() { return participants; },
+    },
+    notificationDb: {
+      async rpc(name, args) { announcements.push({ name, args }); return { data: true, error: null }; },
     },
   });
-  return { huddle, created };
+  return { huddle, created, announcements };
 }
 
 test('rejects missing or invalid user credentials', async () => {
@@ -79,8 +84,35 @@ test('creates an eight-person room and issues a token scoped to that room', asyn
 });
 
 test('reports active participant count only to members', async () => {
-  const { huddle } = service({ room: { numParticipants: 3 } });
+  const { huddle } = service({ room: { sid: 'RM_live', numParticipants: 3 } });
   const res = response();
   await huddle.status(request(), res);
-  assert.deepEqual(res.body, { active: true, participants: 3, maxParticipants: 8 });
+  assert.deepEqual(res.body, { active: true, participants: 3, roomSid: 'RM_live', maxParticipants: 8 });
+});
+
+test('an invitation only joins the same active room', async () => {
+  const { huddle } = service({ room: { sid: 'RM_live', numParticipants: 1 } });
+  const expired = response();
+  await huddle.join(request('valid', { expectedRoomSid: 'RM_old' }), expired);
+  assert.equal(expired.code, 410);
+  const live = response();
+  await huddle.join(request('valid', { expectedRoomSid: 'RM_live' }), live);
+  assert.equal(live.code, 200);
+});
+
+test('invites only after the authenticated starter is connected', async () => {
+  const { huddle, announcements } = service({
+    room: { sid: 'RM_live', numParticipants: 1 },
+    participants: [{ identity: '12dc7bbd-8148-4f42-b2c6-71822eb0670b' }],
+  });
+  const res = response();
+  await huddle.announce(request(), res);
+  assert.deepEqual(res.body, { announced: true, roomSid: 'RM_live' });
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].name, 'announce_chat_huddle');
+  const outsider = service({ room: { sid: 'RM_live', numParticipants: 1 }, participants: [] });
+  const denied = response();
+  await outsider.huddle.announce(request(), denied);
+  assert.equal(denied.code, 409);
+  assert.equal(outsider.announcements.length, 0);
 });

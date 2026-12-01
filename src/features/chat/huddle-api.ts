@@ -1,20 +1,27 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 
-export interface HuddleTarget { channelId: string; title: string }
+export interface HuddleTarget { channelId: string; title: string; expectedRoomSid?: string; announceOnConnect?: boolean }
 export interface HuddleCredentials { url: string; token: string; maxParticipants: number }
-interface HuddleStatus { active: boolean; participants: number; maxParticipants: number }
+interface HuddleStatus { active: boolean; participants: number; roomSid: string | null; maxParticipants: number }
 
-export async function huddleRequest<T>(channelId: string, accessToken: string, method: 'GET' | 'POST' = 'GET'): Promise<T> {
+export class HuddleRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export async function huddleRequest<T>(channelId: string, accessToken: string, method: 'GET' | 'POST' = 'GET', body?: Record<string, unknown>, suffix = ''): Promise<T> {
   const base = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim().replace(/\/$/, '') || window.location.origin;
-  const response = await fetch(`${base}/api/chat/huddle/${encodeURIComponent(channelId)}`, {
+  const response = await fetch(`${base}/api/chat/huddle/${encodeURIComponent(channelId)}${suffix}`, {
     method,
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers: { Authorization: `Bearer ${accessToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
   });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || 'Huddle unavailable');
-  return body as T;
+  const responseBody = await response.json().catch(() => ({}));
+  if (!response.ok) throw new HuddleRequestError(responseBody.error || 'Huddle unavailable', response.status);
+  return responseBody as T;
 }
 
 export function useHuddleStatus(channelId: string, enabled: boolean) {
