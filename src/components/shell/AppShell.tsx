@@ -218,7 +218,7 @@ export function AppShell() {
 
   const sidebar = showSidebar ? (
     <aside className={cn(
-      'min-h-0 flex-col bg-sidebar',
+      'min-h-0 min-w-0 flex-col bg-sidebar',
       resizeChat ? 'flex h-full w-full' : 'hidden w-60 shrink-0 border-r border-sidebar-border md:flex',
     )} aria-label="Section">
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
@@ -229,7 +229,7 @@ export function AppShell() {
           </Badge>
         ) : null}
       </div>
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea className={cn('min-h-0 min-w-0 flex-1', resizeChat && 'chat-sidebar-scroll')}>
         {activeRail?.id === 'chat' ? (
           <Suspense fallback={null}>
             <ChatSidebar />

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Hash, Lock, Search } from 'lucide-react';
+import { Check, Hash, Lock, Search, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -16,9 +16,10 @@ import {
   useDirectory,
   useJoinChannel,
   useMessageSearch,
+  useMyChannels,
   useOpenDm,
 } from '../api';
-import { RichText, dayLabel, timeLabel } from '../format';
+import { RichText, channelLabel, dayLabel, isReadOnlyDm, timeLabel } from '../format';
 import { PersonAvatar } from './PersonAvatar';
 
 function errorText(error: unknown) {
@@ -367,9 +368,17 @@ export function SearchMessagesDialog({ open, onOpenChange }: { open: boolean; on
   const navigate = useNavigate();
   const { user } = useAuth();
   const { byId } = useDirectory();
+  const { data: channels = [] } = useMyChannels();
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   const { data = [], isFetching } = useMessageSearch(debounced);
+  const conversationMatches = useMemo(() => {
+    const needle = debounced.trim().toLocaleLowerCase();
+    if (needle.length < 2) return [];
+    return channels.filter((channel) => channel.kind === 'dm' &&
+      channelLabel(channel, byId, user?.id).toLocaleLowerCase().includes(needle)
+    ).slice(0, 20);
+  }, [channels, byId, user?.id, debounced]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(q), 250);
@@ -387,50 +396,76 @@ export function SearchMessagesDialog({ open, onOpenChange }: { open: boolean; on
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search messages"
-            aria-label="Search messages"
+            placeholder="Search messages or people"
+            aria-label="Search messages or people"
             className="h-12 w-full bg-transparent pl-10 pr-4 text-[14px] outline-none placeholder:text-muted-foreground"
           />
         </div>
         <div className="max-h-[55vh] overflow-y-auto p-1.5">
+          {conversationMatches.length > 0 ? (
+            <div className="mb-2">
+              <p className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Conversations</p>
+              {conversationMatches.map((channel) => {
+                const label = channelLabel(channel, byId, user?.id);
+                const others = (channel.dm_user_ids ?? []).filter((id) => id !== user?.id);
+                return (
+                  <button
+                    key={channel.id}
+                    type="button"
+                    onClick={() => { onOpenChange(false); navigate(`/chat/${channel.id}`); }}
+                    className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-muted/60"
+                  >
+                    {others.length === 1
+                      ? <PersonAvatar person={byId.get(others[0])} className="h-7 w-7 rounded" />
+                      : <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted"><Users className="h-4 w-4 text-muted-foreground" /></span>}
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label}</span>
+                    {isReadOnlyDm(channel, byId, user?.id) ? <span className="shrink-0 text-[11px] text-muted-foreground">Read-only</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           {debounced.trim().length < 2 ? (
             <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">Type at least two characters.</p>
-          ) : isFetching && data.length === 0 ? (
+          ) : isFetching && data.length === 0 && conversationMatches.length === 0 ? (
             <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">Searching…</p>
-          ) : data.length === 0 ? (
+          ) : data.length === 0 && conversationMatches.length === 0 ? (
             <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">No messages found.</p>
-          ) : (
-            data.map((hit) => {
-              const author = hit.user_id ? byId.get(hit.user_id) : undefined;
-              const where = hit.channel_kind === 'dm' ? 'Direct message' : `#${hit.channel_name}`;
-              return (
-                <button
-                  key={hit.id}
-                  type="button"
-                  onClick={() => {
-                    onOpenChange(false);
-                    navigate(
-                      hit.parent_id ? `/chat/${hit.channel_id}?thread=${hit.parent_id}#m-${hit.id}` : `/chat/${hit.channel_id}#m-${hit.id}`,
-                    );
-                  }}
-                  className={cn('flex w-full gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-muted/60')}
-                >
-                  <PersonAvatar person={author} className="h-7 w-7" />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline gap-2 text-[12px]">
-                      <span className="font-semibold">{author?.full_name ?? 'Someone'}</span>
-                      <span className="text-muted-foreground">
-                        {where} · {dayLabel(hit.created_at)} {timeLabel(hit.created_at)}
+          ) : data.length > 0 ? (
+            <>
+              <p className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Messages</p>
+              {data.map((hit) => {
+                const author = hit.user_id ? byId.get(hit.user_id) : undefined;
+                const where = hit.channel_kind === 'dm' ? 'Direct message' : `#${hit.channel_name}`;
+                return (
+                  <button
+                    key={hit.id}
+                    type="button"
+                    onClick={() => {
+                      onOpenChange(false);
+                      navigate(
+                        hit.parent_id ? `/chat/${hit.channel_id}?thread=${hit.parent_id}#m-${hit.id}` : `/chat/${hit.channel_id}#m-${hit.id}`,
+                      );
+                    }}
+                    className={cn('flex w-full gap-2.5 rounded-md px-2.5 py-2 text-left hover:bg-muted/60')}
+                  >
+                    <PersonAvatar person={author} className="h-7 w-7" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2 text-[12px]">
+                        <span className="font-semibold">{author?.full_name ?? 'Someone'}</span>
+                        <span className="text-muted-foreground">
+                          {where} · {dayLabel(hit.created_at)} {timeLabel(hit.created_at)}
+                        </span>
+                      </span>
+                      <span className="line-clamp-2 text-[13px] text-foreground/90">
+                        <RichText body={hit.body} byId={byId} meId={user?.id} />
                       </span>
                     </span>
-                    <span className="line-clamp-2 text-[13px] text-foreground/90">
-                      <RichText body={hit.body} byId={byId} meId={user?.id} />
-                    </span>
-                  </span>
-                </button>
-              );
-            })
-          )}
+                  </button>
+                );
+              })}
+            </>
+          ) : null}
         </div>
       </DialogContent>
     </Dialog>

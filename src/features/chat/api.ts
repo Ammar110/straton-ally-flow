@@ -46,15 +46,26 @@ function unwrap<T>(result: { data: T | null; error: { message: string } | null }
 export function useDirectory() {
   const query = useQuery({
     queryKey: chatKeys.directory(),
-    staleTime: 5 * 60_000,
-    queryFn: async () => unwrap<DirectoryPerson[]>(await db.rpc('get_directory')) ?? [],
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const result = await db.rpc('get_chat_directory');
+      if (!result.error) return (result.data ?? []) as DirectoryPerson[];
+      // Keep chat usable while a deployment is waiting for its database migration.
+      if (!['42883', 'PGRST202'].includes(result.error.code) && !/could not find the function.*get_chat_directory/i.test(result.error.message)) {
+        throw new Error(result.error.message);
+      }
+      const active = unwrap<Omit<DirectoryPerson, 'status'>[]>(await db.rpc('get_directory')) ?? [];
+      return active.map((person) => ({ ...person, status: 'active' as const }));
+    },
   });
   const byId = useMemo(() => {
     const map = new Map<string, DirectoryPerson>();
     for (const person of query.data ?? []) map.set(person.user_id, person);
     return map;
   }, [query.data]);
-  return { ...query, people: query.data ?? [], byId };
+  const people = useMemo(() => (query.data ?? []).filter((person) => person.status === 'active'), [query.data]);
+  return { ...query, people, byId };
 }
 
 export function useMyChannels(enabled = true) {
