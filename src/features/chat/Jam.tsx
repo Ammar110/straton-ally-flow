@@ -1,20 +1,33 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { LiveKitRoom, ParticipantTile, RoomAudioRenderer, VideoTrack, useLocalParticipant, useParticipants, useRoomContext, useTracks } from '@livekit/components-react';
-import { Track } from 'livekit-client';
-import { Camera, CameraOff, Expand, Headphones, Link2, Loader2, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorUp, PhoneOff, Send, Shrink, Users, X } from 'lucide-react';
+import { LiveKitRoom, ParticipantTile, RoomAudioRenderer, VideoTrack, useLocalParticipant, useParticipants, useRoomContext, useTracks, type TrackReference } from '@livekit/components-react';
+import { DisconnectReason, Track } from 'livekit-client';
+import { Camera, CameraOff, ChevronDown, Expand, Headphones, Link2, Loader2, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorUp, PhoneOff, Send, Shrink, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import { useChannelMessages, useDirectory, useSendMessage } from './api';
 import { useChatSocket } from './useChatSocket';
 import { cn } from '@/lib/utils';
 import { enterJam, jamHref } from './jam-invite';
+import { expandJam, leaveJam, setJamConnected } from './jam-store';
+import { useJamWindow } from './useJamWindow';
+import { initialsOf } from './components/PersonAvatar';
 import { JamRequestError, jamRequest, type JamCredentials, type JamTarget } from './jam-api';
 import '@livekit/components-styles';
 
-export function JamSession({ target, onLeave }: { target: JamTarget; onLeave: () => void }) {
+const LOST: Partial<Record<DisconnectReason, string>> = {
+  [DisconnectReason.DUPLICATE_IDENTITY]: 'You joined this Jam in another window.',
+  [DisconnectReason.PARTICIPANT_REMOVED]: 'You were removed from the Jam.',
+  [DisconnectReason.ROOM_DELETED]: 'The Jam has ended.',
+};
+
+/**
+ * One Jam, over the page or as a small window. Both are the same elements in the
+ * same place: anything else would end the call when switching between them.
+ */
+export function JamSession({ target, expanded }: { target: JamTarget; expanded: boolean }) {
   const { session } = useAuth();
   const queryClient = useQueryClient();
   const [credentials, setCredentials] = useState<JamCredentials | null>(null);
@@ -27,6 +40,7 @@ export function JamSession({ target, onLeave }: { target: JamTarget; onLeave: ()
   token.current = session?.access_token;
   const signedIn = Boolean(session?.access_token);
   useEffect(() => enterJam(), []);
+  const { backdropRef, frameRef, position } = useJamWindow(expanded);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,23 +54,79 @@ export function JamSession({ target, onLeave }: { target: JamTarget; onLeave: ()
     return () => { cancelled = true; };
   }, [target.channelId, target.expectedRoomSid, signedIn, attempt]);
 
-  const leave = () => {
+  const leave = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['chat', 'jam', target.channelId] });
-    onLeave();
-  };
+    leaveJam(target);
+  }, [queryClient, target]);
 
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) leave(); }}>
-      <DialogContent className="flex h-[min(94vh,900px)] max-h-[94vh] w-[min(98vw,1440px)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl border-border bg-background p-0 shadow-2xl" aria-describedby={undefined} onEscapeKeyDown={(event) => event.preventDefault()} onInteractOutside={(event) => event.preventDefault()}>
-        <div className="flex shrink-0 items-center gap-3 border-b border-border px-5 py-3.5 pr-12">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Headphones className="size-5" /></span>
-          <div className="min-w-0">
-            <DialogTitle className="truncate text-[15px] font-semibold">{target.title} <span className="font-normal text-muted-foreground">/ Jam</span></DialogTitle>
-            <p className="text-xs text-muted-foreground">Talk, present, and keep the conversation together.</p>
+  // Stable: LiveKit connects again whenever one of these is a new function.
+  const onConnected = useCallback(() => {
+    connected.current = true;
+    setJamConnected(target, true);
+    if (!target.announceOnConnect || announced.current || !token.current) return;
+    announced.current = true;
+    void (async () => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          await jamRequest<{ announced: boolean }>(target.channelId, token.current!, 'POST', undefined, '/announce');
+          return;
+        } catch (reason) {
+          if (reason instanceof JamRequestError && reason.status === 409 && attempt < 2) {
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            continue;
+          }
+          toast.error(reason instanceof Error ? reason.message : 'Could not notify the conversation');
+          return;
+        }
+      }
+    })();
+  }, [target]);
+  const onDisconnected = useCallback((reason?: DisconnectReason) => {
+    // Never connected: say so, instead of closing without a word.
+    if (!connected.current) return setError((current) => current ?? 'The connection to the Jam failed. Check your network and try again.');
+    if (reason !== DisconnectReason.CLIENT_INITIATED) toast((reason && LOST[reason]) || 'The connection to the Jam was lost.', { icon: <Headphones className="h-4 w-4" /> });
+    leave();
+  }, [leave]);
+  const onError = useCallback((reason: Error) => {
+    setJamConnected(target, false);
+    setError(reason.message || 'Connection failed');
+  }, [target]);
+
+  return createPortal(
+    <div
+      ref={backdropRef}
+      onClick={(event) => { if (expanded && event.target === event.currentTarget) expandJam(false); }}
+      className={cn('fixed z-[60]', expanded ? 'pointer-events-auto inset-0 flex items-center justify-center bg-black/70 duration-200 animate-in fade-in-0' : 'pointer-events-none bottom-[4.5rem] left-3 md:bottom-4 md:left-[4.5rem]')}
+      style={expanded || !position ? undefined : { left: position.left, bottom: position.bottom }}
+    >
+      <div
+        ref={frameRef}
+        tabIndex={-1}
+        role={expanded ? 'dialog' : 'region'}
+        aria-modal={expanded || undefined}
+        aria-label={`${target.title}, Jam`}
+        className={cn('pointer-events-auto flex flex-col overflow-hidden rounded-2xl border shadow-2xl outline-none', expanded ? 'h-[min(94vh,900px)] w-[min(98vw,1440px)] border-border bg-background' : 'w-[17rem] border-white/10 bg-[#181d25] text-white')}
+      >
+        {expanded ? (
+          <div className="flex shrink-0 items-center gap-3 border-b border-border px-5 py-3.5">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Headphones className="size-5" /></span>
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-[15px] font-semibold">{target.title} <span className="font-normal text-muted-foreground">/ Jam</span></h2>
+              <p className="truncate text-xs text-muted-foreground">Talk, present, and keep the conversation together.</p>
+            </div>
+            <Button variant="outline" size="sm" className="shrink-0 gap-1.5" onClick={() => expandJam(false)} title="Keep talking and use the rest of Flow (Esc)" aria-label="Minimize Jam">
+              <ChevronDown className="size-4" /> Minimize
+            </Button>
           </div>
-        </div>
+        ) : (
+          <div data-jam-handle onDoubleClick={() => expandJam(true)} className="flex shrink-0 cursor-grab touch-none select-none items-center gap-2 px-3 py-2 active:cursor-grabbing">
+            <Headphones className="size-4 shrink-0 text-emerald-400" aria-hidden />
+            <p className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={target.title}>{target.title}</p>
+            <button type="button" onClick={() => expandJam(true)} aria-label="Open Jam" title="Open Jam" className="flex size-7 shrink-0 items-center justify-center rounded-lg text-white/75 transition hover:bg-white/10 hover:text-white"><Maximize2 className="size-4" /></button>
+          </div>
+        )}
         {error ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+          <div className={cn('flex flex-1 flex-col items-center justify-center gap-4 text-center', expanded ? 'p-8' : 'px-3 pb-3 text-foreground [&_h3]:text-white [&_p]:text-white/65')}>
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive"><Headphones className="h-7 w-7" /></div>
             <div><h3 className="font-semibold">Could not open this Jam</h3><p className="mt-1 max-w-sm text-sm text-muted-foreground">{error}</p></div>
             <div className="flex gap-2"><Button variant="outline" onClick={leave}>Close</Button><Button onClick={() => setAttempt((value) => value + 1)}>Try again</Button></div>
@@ -68,49 +138,32 @@ export function JamSession({ target, onLeave }: { target: JamTarget; onLeave: ()
             connect
             audio
             video={false}
-            onConnected={() => {
-              connected.current = true;
-              if (!target.announceOnConnect || announced.current || !token.current) return;
-              announced.current = true;
-              void (async () => {
-                for (let attempt = 0; attempt < 3; attempt += 1) {
-                  try {
-                    await jamRequest<{ announced: boolean }>(target.channelId, token.current!, 'POST', undefined, '/announce');
-                    return;
-                  } catch (reason) {
-                    if (reason instanceof JamRequestError && reason.status === 409 && attempt < 2) {
-                      await new Promise((resolve) => setTimeout(resolve, 700));
-                      continue;
-                    }
-                    toast.error(reason instanceof Error ? reason.message : 'Could not notify the conversation');
-                    return;
-                  }
-                }
-              })();
-            }}
-            // Never connected: say so, instead of closing without a word.
-            onDisconnected={() => (connected.current ? leave() : setError((current) => current ?? 'The connection to the Jam failed. Check your network and try again.'))}
-            onError={(reason) => setError(reason.message || 'Connection failed')}
+            onConnected={onConnected}
+            onDisconnected={onDisconnected}
+            onError={onError}
             className="flex min-h-0 flex-1 flex-col"
           >
             <RoomAudioRenderer />
-            <JamStage target={target} maxParticipants={credentials.maxParticipants} onLeave={leave} />
+            <JamStage target={target} maxParticipants={credentials.maxParticipants} expanded={expanded} onLeave={leave} />
           </LiveKitRoom>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin text-primary" />Connecting to Jam…</div>
+          <div className={cn('flex flex-1 items-center justify-center gap-3 text-sm text-muted-foreground', expanded ? 'flex-col' : 'p-4')}><Loader2 className="h-6 w-6 animate-spin text-primary" />Connecting to Jam…</div>
         )}
-      </DialogContent>
-    </Dialog>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
-function JamStage({ target, maxParticipants, onLeave }: { target: JamTarget; maxParticipants: number; onLeave: () => void }) {
+function JamStage({ target, maxParticipants, expanded, onLeave }: { target: JamTarget; maxParticipants: number; expanded: boolean; onLeave: () => void }) {
   const participants = useParticipants();
   const screenTracks = useTracks([Track.Source.ScreenShare]);
   const cameraTracks = useTracks([{ source: Track.Source.Camera, withPlaceholder: true }]);
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } = useLocalParticipant();
   const room = useRoomContext();
   const [chatOpen, setChatOpen] = useState(false);
+  // Here, so minimizing does not lose what was typed.
+  const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedTrackKey, setSelectedTrackKey] = useState<string | null>(null);
   const [fitScreen, setFitScreen] = useState(true);
@@ -168,6 +221,45 @@ function JamStage({ target, maxParticipants, onLeave }: { target: JamTarget; max
     }
   };
 
+  const disconnect = () => {
+    void room.disconnect();
+    onLeave();
+  };
+
+  if (!expanded) {
+    const live = (track: (typeof cameraTracks)[number]) => Boolean(track.publication && !track.publication.isMuted);
+    // Who speaks, then anybody else with a camera, then the own one.
+    const camera = cameraTracks.filter((track) => live(track) && !track.participant.isLocal).sort((a, b) => Number(b.participant.isSpeaking) - Number(a.participant.isSpeaking))[0]
+      ?? cameraTracks.find(live);
+    const shown = screenTracks.find((track) => !track.participant.isLocal) ?? screenTracks[0];
+    return (
+      <div className="flex flex-col">
+        {shown || camera ? (
+          <button type="button" onClick={() => expandJam(true)} aria-label="Open Jam" className="relative mx-2 mb-2 h-36 overflow-hidden rounded-xl border border-white/10 bg-[#090c11]">
+            {shown ? <VideoTrack trackRef={shown} className="h-full w-full object-contain" /> : <VideoTrack trackRef={camera as TrackReference} className="h-full w-full object-cover" />}
+            <span className="absolute bottom-1 left-1 max-w-[calc(100%-0.5rem)] truncate rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white">{shown ? `${shown.participant.name || 'Teammate'} is presenting` : camera!.participant.name || 'Teammate'}</span>
+          </button>
+        ) : null}
+        <ul className="flex items-center gap-1.5 px-3 pb-2" aria-label={`${participants.length} of ${maxParticipants} in the Jam`}>
+          {participants.slice(0, 5).map((participant) => (
+            <li key={participant.identity} title={participant.isLocal ? 'You' : participant.name || 'Teammate'} className={cn('relative flex size-8 items-center justify-center rounded-lg bg-white/10 text-[11px] font-semibold text-white', participant.isSpeaking && 'ring-2 ring-emerald-400')}>
+              <span className="sr-only">{participant.isLocal ? 'You' : participant.name || 'Teammate'}{participant.isSpeaking ? ', speaking' : ''}</span>
+              <span aria-hidden>{initialsOf(participant.name)}</span>
+              {participant.isMicrophoneEnabled ? null : <MicOff className="absolute -bottom-1 -right-1 size-3.5 rounded-full bg-[#181d25] p-0.5 text-white/70" aria-label="muted" />}
+            </li>
+          ))}
+          {participants.length > 5 ? <li className="text-xs text-white/65">+{participants.length - 5}</li> : null}
+        </ul>
+        <div className="flex items-center gap-1.5 border-t border-white/10 px-2 py-2">
+          <Control compact label={isMicrophoneEnabled ? 'Mute microphone' : 'Turn on microphone'} active={isMicrophoneEnabled} busy={busy === 'microphone'} onClick={() => void toggle('microphone')} icon={isMicrophoneEnabled ? Mic : MicOff} />
+          <Control compact label={isCameraEnabled ? 'Turn off camera' : 'Turn on camera'} active={isCameraEnabled} busy={busy === 'camera'} onClick={() => void toggle('camera')} icon={isCameraEnabled ? Camera : CameraOff} />
+          <Control compact label={isScreenShareEnabled ? 'Stop sharing screen' : 'Share screen'} active={isScreenShareEnabled} busy={busy === 'screen'} onClick={() => void toggle('screen')} icon={MonitorUp} />
+          <button type="button" onClick={disconnect} aria-label="Leave Jam" title="Leave Jam" className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white transition hover:bg-rose-500"><PhoneOff className="size-4" />Leave</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#111419] text-white">
@@ -222,28 +314,27 @@ function JamStage({ target, maxParticipants, onLeave }: { target: JamTarget; max
           <span className="mx-0.5 hidden h-7 w-px bg-white/10 sm:block" />
           <Control label={chatOpen ? 'Hide Jam chat' : 'Show Jam chat'} caption="Chat" active={chatOpen} onClick={() => setChatOpen(!chatOpen)} icon={MessageSquare} />
           <button type="button" onClick={() => void copyInvite()} className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-white/75 transition hover:bg-white/10 hover:text-white" aria-label="Copy Jam invite link"><Link2 className="size-4" /><span className="hidden sm:inline">Invite</span></button>
-          <button type="button" onClick={() => { void room.disconnect(); onLeave(); }} className="inline-flex h-10 items-center gap-2 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white transition hover:bg-rose-500"><PhoneOff className="size-4" />Leave</button>
+          <button type="button" onClick={disconnect} className="inline-flex h-10 items-center gap-2 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white transition hover:bg-rose-500"><PhoneOff className="size-4" />Leave</button>
         </div>
       </div>
-      {chatOpen ? <JamChat channelId={target.channelId} onClose={() => setChatOpen(false)} /> : null}
+      {chatOpen ? <JamChat channelId={target.channelId} draft={draft} setDraft={setDraft} onClose={() => setChatOpen(false)} /> : null}
     </div>
   );
 }
 
-function Control({ label, caption, active, busy, onClick, icon: Icon }: { label: string; caption: string; active: boolean; busy?: boolean; onClick: () => void; icon: typeof Mic }) {
-  return <button type="button" title={label} aria-label={label} aria-pressed={active} disabled={busy} onClick={onClick} className={cn('inline-flex h-10 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition disabled:opacity-50', active ? 'border-white/20 bg-white/10 text-white hover:bg-white/15' : 'border-white/10 bg-white/5 text-white/65 hover:bg-white/10 hover:text-white')}>
+function Control({ label, caption, active, busy, compact, onClick, icon: Icon }: { label: string; caption?: string; active: boolean; busy?: boolean; compact?: boolean; onClick: () => void; icon: typeof Mic }) {
+  return <button type="button" title={label} aria-label={label} aria-pressed={active} disabled={busy} onClick={onClick} className={cn('inline-flex items-center justify-center gap-2 rounded-xl border text-xs font-medium transition disabled:opacity-50', compact ? 'size-9' : 'h-10 px-3', active ? 'border-white/20 bg-white/10 text-white hover:bg-white/15' : 'border-white/10 bg-white/5 text-white/65 hover:bg-white/10 hover:text-white')}>
     {busy ? <Loader2 className="size-4 animate-spin" /> : <Icon className="size-4" />}
-    <span className="hidden sm:inline">{caption}</span>
+    {compact ? null : <span className="hidden sm:inline">{caption}</span>}
   </button>;
 }
 
-function JamChat({ channelId, onClose }: { channelId: string; onClose: () => void }) {
+function JamChat({ channelId, draft, setDraft, onClose }: { channelId: string; draft: string; setDraft: (draft: string) => void; onClose: () => void }) {
   const { user } = useAuth();
   const { byId } = useDirectory();
   const query = useChannelMessages(channelId);
   const send = useSendMessage();
   const socket = useChatSocket();
-  const [draft, setDraft] = useState('');
   const messages = useMemo(() => (query.data?.pages.flat() ?? []).slice(0, 50).reverse(), [query.data]);
 
   const submit = async (event: FormEvent) => {

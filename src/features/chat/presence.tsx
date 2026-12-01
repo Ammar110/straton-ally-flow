@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellOff, Headphones } from 'lucide-react';
+import { BellOff, Headphones, Target } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
@@ -54,6 +54,7 @@ export function currentStatus(row: StatusRow | undefined, now = Date.now()): Sta
 // Outside React state: one person coming online must not redraw every message.
 
 let online = new Map<string, Presence>();
+let inJam = new Set<string>();
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => {
@@ -73,10 +74,22 @@ export const presenceStore = {
     changed();
   },
   clear() {
-    if (online.size === 0) return;
+    if (online.size === 0 && inJam.size === 0) return;
     online = new Map();
+    inJam = new Set();
     changed();
   },
+  /** Everybody who is in a Jam right now. */
+  replaceJams(all: unknown) {
+    inJam = new Set(Array.isArray(all) ? all.filter((id): id is string => typeof id === 'string') : []);
+    changed();
+  },
+  setJam(userId: string, value: unknown) {
+    if (value === true) inJam.add(userId);
+    else inJam.delete(userId);
+    changed();
+  },
+  inJam: (userId: string | null | undefined) => Boolean(userId && inJam.has(userId)),
   get: (userId: string | null | undefined): Presence => (userId && online.get(userId)) || 'offline',
 };
 
@@ -151,6 +164,9 @@ export function usePresence(userId: string | null | undefined): Presence {
   return state === 'active' && away ? 'away' : state;
 }
 
+export const useInJam = (userId: string | null | undefined) =>
+  useSyncExternalStore(subscribe, () => presenceStore.inJam(userId), () => false);
+
 export function useMyStatus() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -183,7 +199,7 @@ export function PresenceDot({ userId, className }: { userId: string | null | und
   const { pausedUntil: paused, focus } = useStatus(userId);
   const label = `${PRESENCE_LABEL[presence]}${focus ? ', in focus mode' : paused ? ', notifications paused' : ''}`;
   if (paused) {
-    const Icon = focus ? Headphones : BellOff;
+    const Icon = focus ? Target : BellOff;
     return (
       <span role="img" aria-label={label} title={label} className={cn('flex h-3.5 w-3.5 items-center justify-center rounded-full bg-background', className)}>
         <span className={cn('flex h-3 w-3 items-center justify-center rounded-full text-white', presence === 'active' ? 'bg-emerald-500' : presence === 'away' ? 'bg-amber-500' : 'bg-zinc-400')}>
@@ -200,6 +216,16 @@ export function PresenceDot({ userId, className }: { userId: string | null | und
           presence === 'active' ? 'bg-emerald-500' : presence === 'away' ? 'bg-amber-400' : 'border-[1.5px] border-zinc-400 bg-background',
         )}
       />
+    </span>
+  );
+}
+
+/** The headphone in front of the name of somebody who is in a Jam. */
+export function InJamMark({ userId, className }: { userId: string | null | undefined; className?: string }) {
+  if (!useInJam(userId)) return null;
+  return (
+    <span role="img" aria-label="In a Jam" title="In a Jam" className={cn('inline-flex shrink-0 text-emerald-600 dark:text-emerald-400', className)}>
+      <Headphones className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden />
     </span>
   );
 }

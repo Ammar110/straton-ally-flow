@@ -41,7 +41,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' });
-  }, [replies.length]);
+  }, [parentId, replies.length]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -87,7 +87,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
                 <p className="mt-1 text-muted-foreground">{thread.error instanceof Error ? thread.error.message : 'Please try again.'}</p>
                 <button type="button" onClick={() => void thread.refetch()} className="mt-2 inline-flex items-center gap-1 font-medium text-primary hover:underline"><RotateCw className="h-3 w-3" /> Retry</button>
               </div>
-            ) : thread.isFetching ? (
+            ) : thread.isFetching && !thread.data ? (
               <p className="px-4 py-3 text-[12px] text-muted-foreground">Loading replies…</p>
             ) : null}
             {parent ? <>

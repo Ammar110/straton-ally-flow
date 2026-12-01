@@ -14,6 +14,7 @@ import { AppShell } from "@/components/shell/AppShell";
 import { PageSkeleton } from "@/components/shell/PageSkeleton";
 import { ChatSocketProvider } from "@/features/chat/useChatSocket";
 import { StatusProvider } from "@/features/chat/presence";
+import { JamDock } from "@/features/chat/components/JamDock";
 
 // Route-level code splitting: each page loads only when visited.
 const page = <T extends Record<string, unknown>>(loader: () => Promise<T>, name: keyof T) =>
@@ -134,6 +135,7 @@ const App = () => (
             <ChatSocketProvider>
             <StatusProvider>
             <Suspense fallback={null}><IncomingJam /></Suspense>
+            <JamDock />
             <Suspense fallback={<PageSkeleton />}>
               <Routes>
                 {/* Public */}

@@ -22,6 +22,7 @@ import {
 } from '../api';
 import { RichText, channelLabel, dayLabel, isReadOnlyDm, timeLabel } from '../format';
 import { PersonAvatar } from './PersonAvatar';
+import { InJamMark } from '../presence';
 
 function errorText(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
@@ -94,7 +95,7 @@ export function PeoplePicker({
               >
                 <PersonAvatar person={person} className="h-6 w-6 rounded" presence />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{person.full_name}</span>
+                  <span className="flex items-center gap-1.5 text-[13px] font-medium"><InJamMark userId={person.user_id} /><span className="truncate">{person.full_name}</span></span>
                   <span className="block truncate text-[11px] text-muted-foreground">{person.designation ?? person.email}</span>
                 </span>
                 {active ? <Check className="h-4 w-4 text-primary" aria-hidden /> : null}

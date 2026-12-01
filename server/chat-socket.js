@@ -63,8 +63,12 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
     // Before anything else is awaited: whoever is told must be told about this one too.
     const here = presence.connect(actor.userId, socket.id);
     socket.emit('presence:state', presence.snapshot());
+    socket.emit('presence:jams', presence.inJam());
     socket.on('presence:set', (payload) => {
       if (typeof payload?.active === 'boolean') here.set(payload.active);
+    });
+    socket.on('presence:jam', (payload) => {
+      if (typeof payload?.inJam === 'boolean') here.setJam(payload.inJam);
     });
 
     const publishActivity = (room, kind, active) => {

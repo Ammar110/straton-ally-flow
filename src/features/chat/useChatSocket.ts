@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { chatKeys, useMyChannels } from './api';
 import { presenceStore } from './presence';
+import { jamStore, useJamOpen } from './jam-store';
 
 type ActivityKind = 'typing' | 'audio' | 'video';
 
@@ -68,12 +69,35 @@ function watchActivity(socket: Socket) {
   };
 }
 
+/** Tells the server when this person joins and leaves a Jam, and again after a reconnect. */
+function watchJam(socket: Socket) {
+  const inJam = () => Boolean(jamStore.get()?.connected);
+  let told = false;
+  const report = () => {
+    if (!socket.connected || inJam() === told) return;
+    told = inJam();
+    socket.emit('presence:jam', { inJam: told });
+  };
+  const onConnect = () => {
+    told = false;
+    report();
+  };
+  socket.on('connect', onConnect);
+  const stop = jamStore.subscribe(report);
+  return () => {
+    stop();
+    socket.off('connect', onConnect);
+  };
+}
+
 /** Shared connection and activity feed for the chat sidebar and open conversation. */
 export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const chatOpen = pathname === '/chat' || pathname.startsWith('/chat/');
   const { session, user } = useAuth();
-  const { data: channels } = useMyChannels(chatOpen && Boolean(user));
+  // The chat inside a Jam works on every page.
+  const inJam = useJamOpen();
+  const { data: channels } = useMyChannels((chatOpen || inJam) && Boolean(user));
   const queryClient = useQueryClient();
   const [connectionState, setConnectionState] = useState<{ token: string; socket: Socket } | null>(null);
   const [activityMap, setActivityMap] = useState<Map<string, ActiveActivity>>(() => new Map());
@@ -120,7 +144,10 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       });
       connection.on('presence:state', (all: Record<string, unknown>) => presenceStore.replace(all ?? {}));
       connection.on('presence:update', (event: { userId?: string; state?: unknown }) => event?.userId && presenceStore.set(event.userId, event.state));
-      stopWatching = watchActivity(connection);
+      connection.on('presence:jams', (all: unknown) => presenceStore.replaceJams(all));
+      connection.on('presence:jam', (event: { userId?: string; inJam?: unknown }) => event?.userId && presenceStore.setJam(event.userId, event.inJam));
+      const stops = [watchActivity(connection), watchJam(connection)];
+      stopWatching = () => stops.forEach((stop) => stop());
       connection.on('chat:message', onMessage);
       connection.on('chat:activity', onActivity);
       connection.on('chat:typing', onLegacyTyping);
@@ -145,7 +172,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
     if (!token) presenceStore.clear();
   }, [token]);
 
-  const socket = chatOpen && connectionState && connectionState.token === token ? connectionState.socket : null;
+  const socket = (chatOpen || inJam) && connectionState && connectionState.token === token ? connectionState.socket : null;
   const channelIds = (channels ?? []).map((channel) => channel.id).sort().join(',');
 
   useEffect(() => {
