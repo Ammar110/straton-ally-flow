@@ -23,6 +23,7 @@ interface MessageListProps {
   byId: Map<string, DirectoryPerson>;
   people: DirectoryPerson[];
   canReact: boolean;
+  readOnly?: boolean;
   /** Messages newer than this (from others) get a "New" divider. Captured on open. */
   lastReadAt: string | null;
   onOpenThread: (message: ChatMessage) => void;
@@ -36,6 +37,7 @@ export function MessageList({
   byId,
   people,
   canReact,
+  readOnly = false,
   lastReadAt,
   onOpenThread,
   highlightId,
@@ -145,6 +147,7 @@ export function MessageList({
                 byId={byId}
                 people={people}
                 canReact={canReact}
+                readOnly={readOnly}
                 onOpenThread={onOpenThread}
                 highlighted={message.id === highlightId}
               />

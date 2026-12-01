@@ -22,6 +22,7 @@ interface MessageItemProps {
   byId: Map<string, DirectoryPerson>;
   people: DirectoryPerson[];
   canReact: boolean;
+  readOnly?: boolean;
   onOpenThread?: (message: ChatMessage) => void;
   highlighted?: boolean;
 }
@@ -32,6 +33,7 @@ export const MessageItem = memo(function MessageItem({
   byId,
   people,
   canReact,
+  readOnly = false,
   onOpenThread,
   highlighted,
 }: MessageItemProps) {
@@ -243,12 +245,12 @@ export const MessageItem = memo(function MessageItem({
               <DropdownMenuItem onSelect={() => void copyLink()}>
                 <Link2 className="mr-2 h-4 w-4" /> Copy link
               </DropdownMenuItem>
-              {mine ? (
+              {mine && !readOnly ? (
                 <DropdownMenuItem onSelect={() => setEditing(true)}>
                   <Pencil className="mr-2 h-4 w-4" /> Edit message
                 </DropdownMenuItem>
               ) : null}
-              {mine || isAdmin ? (
+              {(mine || isAdmin) && !readOnly ? (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem

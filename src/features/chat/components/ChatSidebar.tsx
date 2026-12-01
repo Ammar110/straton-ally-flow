@@ -1,13 +1,13 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronDown, Compass, Hash, Lock, Plus, Search, SquarePen } from 'lucide-react';
+import { ChevronDown, Compass, Hash, Lock, Plus, Search, SquarePen, UserX } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { useDirectory, useMyChannels } from '../api';
 import { activityLabel, activityPriority } from '../activity-format';
 import { useChatActivities, type ChatActivity } from '../useChatSocket';
-import { channelLabel } from '../format';
+import { channelLabel, isReadOnlyDm } from '../format';
 import type { ChannelSummary } from '../types';
 import { openChatDialog } from './dialogs';
 import { PersonAvatar } from './PersonAvatar';
@@ -16,9 +16,11 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
   const { user } = useAuth();
   const { pathname } = useLocation();
   const { data: channels = [], isLoading } = useMyChannels();
-  const { byId } = useDirectory();
+  const { byId, isLoading: directoryLoading } = useDirectory();
   const activities = useChatActivities();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [showAllDms, setShowAllDms] = useState(false);
+  const isAdmin = user?.accessRole === 'admin';
 
   const activityByChannel = useMemo(() => {
     const result = new Map<string, ChatActivity>();
@@ -39,10 +41,18 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
     };
   }, [channels]);
 
+  const visibleStarred = useMemo(() => starred.filter((channel) =>
+    channel.kind !== 'dm' || isAdmin || !isReadOnlyDm(channel, byId, user?.id)
+  ), [starred, isAdmin, byId, user?.id]);
+  const visibleDms = useMemo(() => dms.filter((channel) =>
+    isAdmin || !isReadOnlyDm(channel, byId, user?.id)
+  ), [dms, isAdmin, byId, user?.id]);
+  const displayedDms = showAllDms ? visibleDms : visibleDms.slice(0, 8);
+
   // The sidebar lives in the shell, outside the /chat/:channelId route.
   const activeId = pathname.split('/')[2];
 
-  const section = (id: string, label: string, items: ChannelSummary[], action?: ReactNode) => (
+  const section = (id: string, label: string, items: ChannelSummary[], action?: ReactNode, footer?: ReactNode) => (
     <div className="mt-3 min-w-0">
       <div className="group flex h-7 min-w-0 items-center px-2">
         <button
@@ -60,11 +70,12 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
         <ul>
           {items.map((channel) => (
             <li key={channel.id}>
-              <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} activity={activityByChannel.get(channel.id)} onNavigate={onNavigate} />
+              <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} activity={activityByChannel.get(channel.id)} inactive={isAdmin && isReadOnlyDm(channel, byId, user?.id)} onNavigate={onNavigate} />
             </li>
           ))}
         </ul>
       ) : null}
+      {!collapsed[id] ? footer : null}
     </div>
   );
 
@@ -91,7 +102,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
         </button>
       </div>
 
-      {isLoading ? (
+      {isLoading || directoryLoading ? (
         <div className="mt-4 space-y-2 px-2" aria-busy="true">
           {[0, 1, 2, 3, 4].map((i) => (
             <div key={i} className="h-4 animate-pulse rounded bg-muted" style={{ width: `${60 + ((i * 13) % 35)}%` }} />
@@ -99,7 +110,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
         </div>
       ) : (
         <>
-          {starred.length > 0 ? section('starred', 'Starred', starred) : null}
+          {visibleStarred.length > 0 ? section('starred', 'Starred', visibleStarred) : null}
           {section(
             'channels',
             'Channels',
@@ -127,7 +138,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
           {section(
             'dms',
             'Direct messages',
-            dms,
+            displayedDms,
             <button
               type="button"
               aria-label="New direct message"
@@ -136,8 +147,19 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
             >
               <Plus className="h-3.5 w-3.5" />
             </button>,
+            visibleDms.length > 8 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllDms((value) => !value)}
+                aria-expanded={showAllDms}
+                className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12px] font-medium text-primary hover:bg-sidebar-accent/60"
+              >
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', showAllDms && 'rotate-180')} aria-hidden />
+                {showAllDms ? 'Show fewer' : `Load more (${visibleDms.length - 8})`}
+              </button>
+            ) : null,
           )}
-          {dms.length === 0 && !collapsed.dms ? (
+          {visibleDms.length === 0 && !collapsed.dms ? (
             <button
               type="button"
               onClick={() => openChatDialog('new-dm')}
@@ -157,12 +179,14 @@ function ChannelRow({
   active,
   label,
   activity,
+  inactive,
   onNavigate,
 }: {
   channel: ChannelSummary;
   active: boolean;
   label: string;
   activity?: ChatActivity;
+  inactive?: boolean;
   onNavigate?: () => void;
 }) {
   const { user } = useAuth();
@@ -176,7 +200,7 @@ function ChannelRow({
       to={`/chat/${channel.id}`}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      aria-label={activityText ? `${label}. ${activityText}` : label}
+      aria-label={`${label}${inactive ? ', deactivated' : ''}${activityText ? `. ${activityText}` : ''}`}
       title={label}
       className={cn(
         'flex min-h-8 min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md px-2 py-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -212,6 +236,7 @@ function ChannelRow({
         <span className={cn('block truncate', unread && 'font-semibold text-foreground')}>{label}</span>
         {activityText ? <span className="flex items-center gap-1 truncate text-[11px] text-primary"><span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" /><span className="truncate">{activityText}</span></span> : null}
       </span>
+      {inactive ? <UserX className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" /> : null}
       {channel.mention_count > 0 && !active ? (
         <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
           {channel.mention_count > 9 ? '9+' : channel.mention_count}

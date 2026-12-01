@@ -16,7 +16,7 @@ vi.mock('@/features/chat/api', () => ({
 describe('Flow join notices', () => {
   it('renders the person and join event as a system card in a DM', () => {
     const sender: DirectoryPerson = {
-      user_id: 'sender', full_name: 'Ali Abbas', avatar_url: null, designation: null, email: 'ali@example.com',
+      user_id: 'sender', full_name: 'Ali Abbas', avatar_url: null, designation: null, email: 'ali@example.com', status: 'active',
     };
     const message: ChatMessage = {
       id: 'join-1', channel_id: 'dm-1', user_id: sender.user_id, author_kind: 'system',

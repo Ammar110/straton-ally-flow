@@ -56,6 +56,12 @@ export function channelLabel(channel: Pick<ChannelSummary, 'kind' | 'name' | 'dm
   return others.map((id) => byId.get(id)?.full_name ?? 'Unknown').join(', ');
 }
 
+export function isReadOnlyDm(channel: Pick<ChannelSummary, 'kind' | 'dm_user_ids'>, byId: Map<string, DirectoryPerson>, meId?: string) {
+  if (channel.kind !== 'dm') return false;
+  const others = (channel.dm_user_ids ?? []).filter((id) => id !== meId);
+  return others.length === 0 || others.some((id) => byId.get(id)?.status !== 'active');
+}
+
 export function dayLabel(iso: string) {
   const d = new Date(iso);
   if (isToday(d)) return 'Today';
