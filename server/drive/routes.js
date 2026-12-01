@@ -60,13 +60,9 @@ function slotGuard(perKey, total, keyOf, message) {
   };
 }
 
-export function createDriveRouter({ config, telegram, store, log = console }) {
-  const router = express.Router();
-  const { allowedOrigins = [] } = config;
-  /** Files may only be embedded by Flow itself, wherever the website is hosted. */
-  const resourcePolicy = allowedOrigins.length > 0 ? 'cross-origin' : 'same-origin';
-  const frameAncestors = `frame-ancestors ${["'self'", ...allowedOrigins].join(' ')}`;
-  router.use((req, res, next) => {
+/** Response headers every drive answer has, and permission for a website hosted elsewhere. */
+export function commonHeaders(allowedOrigins = []) {
+  return (req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -84,10 +80,22 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
       }
     }
     next();
-  });
+  };
+}
+
+export function createDriveRouter({ config, telegram, store, log = console }) {
+  const router = express.Router();
+  const { allowedOrigins = [] } = config;
+  /** Files may only be embedded by Flow itself, wherever the website is hosted. */
+  const resourcePolicy = allowedOrigins.length > 0 ? 'cross-origin' : 'same-origin';
+  const frameAncestors = `frame-ancestors ${["'self'", ...allowedOrigins].join(' ')}`;
+  router.use(commonHeaders(allowedOrigins));
 
   if (!config.enabled) {
-    router.use((req, res) => res.status(503).json({ error: "The shared drive isn't set up on this server.", enabled: false }));
+    const error = config.form
+      ? "File storage isn't connected yet. An admin can connect it under Drive, Storage connection."
+      : "The shared drive isn't set up on this server.";
+    router.use((req, res) => res.status(503).json({ error, enabled: false }));
     return router;
   }
 

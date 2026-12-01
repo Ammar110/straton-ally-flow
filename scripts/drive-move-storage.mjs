@@ -8,16 +8,16 @@ import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
-import { readDriveConfig } from '../server/drive/config.js';
 import { readBytes, sha256, storeBytes } from '../server/drive/ingest.js';
 import { cleanName } from '../server/drive/import-plan.js';
 import { BUCKETS, planMove, replaceInvoiceLogo } from '../server/drive/move-plan.js';
+import { loadDriveConfig } from '../server/drive/settings.js';
 import { createTelegram } from '../server/drive/telegram.js';
 
 const { values } = parseArgs({
   options: { commit: { type: 'boolean', default: false }, 'delete-originals': { type: 'boolean', default: false }, 'app-url': { type: 'string' } },
 });
-const config = readDriveConfig({ ...process.env, DRIVE_ENABLED: 'true' });
+const config = await loadDriveConfig();
 if (!config.enabled) {
   console.error(config.reason);
   process.exit(1);

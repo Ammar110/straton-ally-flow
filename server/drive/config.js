@@ -7,6 +7,8 @@ export const CHUNK_BYTES = 16 * TELEGRAM_PART_BYTES;
 export const MAX_PARTS = 4000;
 export const MAX_PARTS_PREMIUM = 8000;
 
+/** Without a Telegram session, the rest comes from the form at Drive, Storage connection. */
+const ALWAYS_REQUIRED = ['VITE_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'];
 const REQUIRED = [
   'TELEGRAM_API_ID',
   'TELEGRAM_API_HASH',
@@ -63,9 +65,18 @@ export function readAllowedOrigins(env = process.env) {
 /** Returns { enabled: false, reason } instead of throwing, so the rest of Flow keeps working. */
 export function readDriveConfig(env = process.env) {
   if (String(env.DRIVE_ENABLED ?? '').toLowerCase() !== 'true') return { enabled: false, reason: 'DRIVE_ENABLED is not true', allowedOrigins: readAllowedOrigins(env) };
-  const missing = REQUIRED.filter((name) => !env[name]);
+  const form = !env.TELEGRAM_SESSION;
+  const missing = (form ? ALWAYS_REQUIRED : REQUIRED).filter((name) => !env[name]);
   if (missing.length > 0) return { enabled: false, reason: `Missing: ${missing.join(', ')}`, allowedOrigins: readAllowedOrigins(env) };
   try {
+    const common = {
+      allowedOrigins: readAllowedOrigins(env),
+      supabaseUrl: env.VITE_SUPABASE_URL,
+      serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+      maxFileBytes: positiveInt(env.DRIVE_MAX_FILE_MB, 2000, 'DRIVE_MAX_FILE_MB') * 1024 * 1024,
+      trashDays: positiveInt(env.DRIVE_TRASH_DAYS, 30, 'DRIVE_TRASH_DAYS'),
+    };
+    if (form) return { ...common, enabled: false, form: true, reason: 'Not connected to Telegram yet' };
     const telegram = readTelegramConfig(env);
     if (!Number.isSafeInteger(telegram.channelId) || telegram.channelId < 1) {
       throw new Error('TELEGRAM_CHANNEL_ID must be the number printed by npm run drive:login');
@@ -75,15 +86,11 @@ export function readDriveConfig(env = process.env) {
     }
     if (env.DRIVE_SIGNING_SECRET.length < 32) throw new Error('DRIVE_SIGNING_SECRET must be at least 32 characters');
     return {
+      ...common,
       enabled: true,
       telegram,
-      allowedOrigins: readAllowedOrigins(env),
-      supabaseUrl: env.VITE_SUPABASE_URL,
-      serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
       signingSecret: env.DRIVE_SIGNING_SECRET,
       encryptionKey: parseKey(env.DRIVE_ENCRYPTION_KEY, 'DRIVE_ENCRYPTION_KEY'),
-      maxFileBytes: positiveInt(env.DRIVE_MAX_FILE_MB, 2000, 'DRIVE_MAX_FILE_MB') * 1024 * 1024,
-      trashDays: positiveInt(env.DRIVE_TRASH_DAYS, 30, 'DRIVE_TRASH_DAYS'),
     };
   } catch (error) {
     return { enabled: false, reason: error.message, allowedOrigins: readAllowedOrigins(env) };

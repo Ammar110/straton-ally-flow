@@ -5,8 +5,9 @@
 import 'dotenv/config';
 import { createHash, randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { TELEGRAM_PART_BYTES, readTelegramConfig } from '../server/drive/config.js';
+import { TELEGRAM_PART_BYTES } from '../server/drive/config.js';
 import { randomInt64 } from '../server/drive/crypto.js';
+import { loadDriveConfig } from '../server/drive/settings.js';
 import { createTelegram } from '../server/drive/telegram.js';
 
 const { values } = parseArgs({ options: { mb: { type: 'string', default: '20' }, 'pause-minutes': { type: 'string', default: '0' } } });
@@ -17,15 +18,12 @@ if (!(mb >= 1) || !(pauseMinutes >= 0)) {
   process.exit(1);
 }
 
-if (!process.env.TELEGRAM_API_ID || !process.env.TELEGRAM_API_HASH) {
-  console.error('Set the variables from .env.drive first (copy them into .env).');
+const drive = await loadDriveConfig();
+if (!drive.enabled) {
+  console.error(`${drive.reason}. Connect Telegram in Flow first: Drive, Storage connection.`);
   process.exit(1);
 }
-const config = readTelegramConfig();
-if (!config.session || !config.channelId || !config.channelAccessHash) {
-  console.error('Set the variables from .env.drive first (copy them into .env).');
-  process.exit(1);
-}
+const config = drive.telegram;
 const telegram = createTelegram(config);
 const size = Math.round(mb * 1024 * 1024);
 const totalParts = Math.ceil(size / TELEGRAM_PART_BYTES);
@@ -36,7 +34,7 @@ let messageId = null;
 try {
   let t = Date.now();
   const { isPremium } = await telegram.ready();
-  console.log(`Connected in ${Date.now() - t} ms. Proxy: ${config.proxyUrl ? 'yes' : 'no'}. Premium: ${isPremium ? 'yes' : 'no'}.`);
+  console.log(`Connected in ${Date.now() - t} ms. Proxy: ${config.proxy || config.proxyUrl ? 'yes' : 'no'}. Premium: ${isPremium ? 'yes' : 'no'}.`);
   if (size > (await telegram.maxBytes())) throw new Error('That is larger than this account can store.');
 
   const fileId = randomInt64();

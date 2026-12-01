@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Building2, HardDrive, LayoutGrid, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { Building2, HardDrive, LayoutGrid, PlugZap, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useDrives } from '../api';
@@ -33,6 +33,7 @@ export default function DriveSidebar({ onNavigate }: { onNavigate?: () => void }
   return (
     <nav aria-label="Drives" className="px-2 pb-4 pt-2">
       {row('/drive', 'All drives', <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden />, pathname === '/drive')}
+      {can('settings.manage') ? row('/drive/setup', 'Storage connection', <PlugZap className="h-4 w-4 shrink-0" aria-hidden />, pathname === '/drive/setup') : null}
       <div className="mt-3 flex h-7 items-center px-2">
         <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Your drives</span>
         {can('drive.create') ? (

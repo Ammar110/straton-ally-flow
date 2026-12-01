@@ -30,6 +30,7 @@ const ASSISTANT_PERSON: DirectoryPerson = {
   email: 'assistant',
   avatar_url: null,
   designation: 'AI · summaries, tasks',
+  status: 'active',
 };
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;

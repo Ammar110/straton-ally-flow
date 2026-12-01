@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, Users } from 'lucide-react';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -21,7 +21,7 @@ import {
   useUpdateMembership,
   chatKeys,
 } from './api';
-import { channelLabel } from './format';
+import { channelLabel, isReadOnlyDm } from './format';
 import { activityLabel, activityPriority } from './activity-format';
 import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
@@ -115,7 +115,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const summary = channels?.find((c) => c.id === channelId);
   const channelQuery = useChannel(summary ? undefined : channelId); // only for channels you haven't joined
   const membersQuery = useChannelMembers(channelId);
-  const { people, byId } = useDirectory();
+  const { people, byId, isLoading: directoryLoading, isError: directoryError } = useDirectory();
   const send = useSendMessage();
   const markRead = useMarkRead();
   const join = useJoinChannel();
@@ -123,19 +123,23 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const updateMembership = useUpdateMembership();
   const [addOpen, setAddOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('messages');
+  const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
 
   const meta = summary ?? channelQuery.data;
   const isMember = Boolean(summary);
+  const isDm = meta?.kind === 'dm';
+  const dmOthers = (summary?.dm_user_ids ?? memberIds).filter((id) => id !== user?.id);
+  const dmMembersReady = !isDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
+  const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
   const huddleStatus = useHuddleStatus(channelId, isMember);
   const invitedRoomSid = searchParams.get('huddle') === 'join' ? searchParams.get('room') : null;
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
-  const canPost = isMember && (meta?.posting_policy !== 'managers' || isPrivileged);
+  const canPost = isMember && dmMembersReady && !inactiveDm && (meta?.posting_policy !== 'managers' || isPrivileged);
   const isOwner = summary?.role === 'owner' || user?.accessRole === 'admin';
   const typing = useTypingRoom(socket, channelId, null, user?.id, isMember);
 
-  const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
   useEffect(() => {
-    if (!invitedRoomSid || !isMember || !meta) return;
+    if (!invitedRoomSid || !isMember || !meta || !dmMembersReady || inactiveDm) return;
     onStartHuddle({ channelId, title: channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id), expectedRoomSid: invitedRoomSid });
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
@@ -143,7 +147,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
       next.delete('room');
       return next;
     }, { replace: true });
-  }, [invitedRoomSid, isMember, meta, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, onStartHuddle, setSearchParams]);
+  }, [invitedRoomSid, isMember, meta, dmMembersReady, inactiveDm, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, onStartHuddle, setSearchParams]);
   const otherActivity = useMemo(() => {
     const best = new Map<string, (typeof activities)[number]>();
     for (const activity of activities) {
@@ -152,8 +156,9 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
       if (!current || activityPriority(activity.kind) > activityPriority(current.kind)) best.set(activity.channelId, activity);
     }
     return [...best.values()].map((activity) => ({ activity, channel: channels?.find((candidate) => candidate.id === activity.channelId) }))
-      .filter((item): item is { activity: (typeof activities)[number]; channel: ChannelSummary } => Boolean(item.channel));
-  }, [activities, channels, channelId]);
+      .filter((item): item is { activity: (typeof activities)[number]; channel: ChannelSummary } =>
+        Boolean(item.channel) && (user?.accessRole === 'admin' || !isReadOnlyDm(item.channel!, byId, user?.id)));
+  }, [activities, channels, channelId, byId, user?.id, user?.accessRole]);
 
   // Capture where the user left off once, so the "New" divider doesn't jump while reading.
   const [lastReadAt, setLastReadAt] = useState<string | null | undefined>(undefined);
@@ -214,9 +219,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   }
 
   const title = channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id);
-  const isDm = meta.kind === 'dm';
   const prefix = isDm ? '' : '#';
-  const dmOthers = (summary?.dm_user_ids ?? memberIds).filter((id) => id !== user?.id);
   const intro = isDm
     ? `This is the beginning of your conversation with ${title}.`
     : meta.topic
@@ -242,6 +245,11 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
             <Hash className="h-4 w-4 text-muted-foreground" aria-hidden />
           )}
           <h2 className="truncate text-[14px] font-semibold">{title}</h2>
+          {inactiveDm && user?.accessRole === 'admin' ? (
+            <span role="img" aria-label="Deactivated account" title="Deactivated account" className="shrink-0 text-amber-500">
+              <UserX className="h-4 w-4" aria-hidden />
+            </span>
+          ) : null}
           {meta.topic ? (
             <>
               <span className="hidden h-4 w-px bg-border sm:block" />
@@ -250,7 +258,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           ) : null}
 
           <div className="ml-auto flex items-center gap-0.5">
-            {isMember ? (
+            {isMember && dmMembersReady && !inactiveDm ? (
               <button type="button" onClick={() => onStartHuddle({ channelId, title, expectedRoomSid: huddleStatus.data?.roomSid ?? undefined, announceOnConnect: !huddleStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition', huddleStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'bg-muted text-foreground hover:bg-muted/70')} aria-label={huddleStatus.data?.active ? `Join huddle, ${huddleStatus.data.participants} people inside` : 'Start huddle'}>
                 <Headphones className="h-4 w-4" />
                 <span className="hidden sm:inline">{huddleStatus.data?.active ? 'Join huddle' : 'Huddle'}</span>
@@ -349,7 +357,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           </div>
         </div>
 
-        <ChannelResourceBar channelId={channelId} active={activeTab} onActiveChange={selectTab} canEdit={isMember} />
+        <ChannelResourceBar channelId={channelId} active={activeTab} onActiveChange={selectTab} canEdit={isMember && dmMembersReady && !inactiveDm} />
 
         {otherActivity.length > 0 ? (
           <div className="flex gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5" aria-label="Activity in other chats">
@@ -369,14 +377,15 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           intro={intro}
           byId={byId}
           people={people}
-          canReact={isMember}
+          canReact={isMember && dmMembersReady && !inactiveDm}
+          readOnly={isDm && (!dmMembersReady || inactiveDm)}
           lastReadAt={lastReadAt ?? null}
           onOpenThread={openThread}
           highlightId={highlightId}
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
-          {isMember ? <TypingIndicator activities={typing.activities} byId={byId} /> : null}
+          {isMember && dmMembersReady && !inactiveDm ? <TypingIndicator activities={typing.activities} byId={byId} /> : null}
           {canPost ? (
             <Composer
               key={channelId}
@@ -390,6 +399,14 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
                 if (socket?.connected) socket.emit('chat:message:sent', { channelId, parentId: null, messageId: message.id });
               }}
             />
+          ) : inactiveDm ? (
+            <p className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-[13px] text-muted-foreground">
+              This account is deactivated. You can read the conversation history, but new messages are disabled.
+            </p>
+          ) : isDm && !dmMembersReady ? (
+            <p className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-[13px] text-muted-foreground">
+              {directoryError ? 'Could not verify this conversation. Please refresh to try again.' : 'Checking conversation members…'}
+            </p>
           ) : !isMember ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3">
               <p className="text-[13px] text-muted-foreground">
@@ -409,7 +426,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
             </p>
           )}
         </div>
-        </> : <ChannelResourceView channelId={channelId} active={activeTab} canEdit={isMember} byId={byId} members={memberIds} />}
+        </> : <ChannelResourceView channelId={channelId} active={activeTab} canEdit={isMember && dmMembersReady && !inactiveDm} byId={byId} members={memberIds} />}
       </section>
 
       {activeTab === 'messages' && threadId ? (
@@ -421,7 +438,8 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           byId={byId}
           people={people}
           canPost={canPost}
-          canReact={isMember}
+          canReact={isMember && dmMembersReady && !inactiveDm}
+          readOnly={isDm && (!dmMembersReady || inactiveDm)}
           onClose={closeThread}
         />
       ) : null}

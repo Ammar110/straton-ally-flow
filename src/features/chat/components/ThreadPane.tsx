@@ -19,10 +19,11 @@ interface ThreadPaneProps {
   people: DirectoryPerson[];
   canPost: boolean;
   canReact: boolean;
+  readOnly?: boolean;
   onClose: () => void;
 }
 
-export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, onClose }: ThreadPaneProps) {
+export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, onClose }: ThreadPaneProps) {
   const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
@@ -70,7 +71,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
           <p className="px-4 py-6 text-[13px] text-muted-foreground">This thread isn't available.</p>
         ) : (
           <>
-            {parent ? <MessageItem message={parent} compact={false} byId={byId} people={people} canReact={canReact} /> : null}
+            {parent ? <MessageItem message={parent} compact={false} byId={byId} people={people} canReact={canReact} readOnly={readOnly} /> : null}
             {thread.isError ? (
               <div className="mx-4 my-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-[12px]">
                 <p className="font-medium">Could not load thread replies.</p>
@@ -95,6 +96,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
                 byId={byId}
                 people={people}
                 canReact={canReact}
+                readOnly={readOnly}
               />
             ))}
             </> : null}

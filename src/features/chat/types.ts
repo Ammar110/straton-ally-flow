@@ -22,6 +22,7 @@ export interface DirectoryPerson {
   avatar_url: string | null;
   designation: string | null;
   email: string;
+  status: 'active' | 'inactive' | 'locked';
 }
 
 export interface Reaction {

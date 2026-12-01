@@ -1,10 +1,10 @@
 import { useDeferredValue, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, HardDrive, Plus, Search } from 'lucide-react';
+import { AlertTriangle, Building2, HardDrive, Plus, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { usePermissions } from '@/hooks/usePermissions';
-import { useDriveSearch, useDrives } from './api';
+import { useDriveSearch, useDriveStatus, useDrives } from './api';
 import { EmptyState, ItemIcon, RowSkeleton } from './components/bits';
 import { NewDriveDialog } from './components/dialogs';
 import { PreviewDialog, type PreviewFile } from './components/PreviewDialog';
@@ -64,6 +64,8 @@ export default function DriveHome() {
   const [query, setQuery] = useState('');
   const search = useDeferredValue(query);
   const canCreate = can('drive.create');
+  const status = useDriveStatus();
+  const disconnected = status.isError || status.data?.connected === false;
 
   return (
     <div className="page">
@@ -78,6 +80,15 @@ export default function DriveHome() {
           </Button>
         ) : null}
       </div>
+      {disconnected && can('settings.manage') ? (
+        <div role="alert" className="mb-5 flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[13px]">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+          <span className="min-w-0 flex-1">File storage isn't connected, so nobody can upload files in Flow.</span>
+          <Button asChild variant="outline" size="sm" className="h-7">
+            <Link to="/drive/setup">Connect Telegram</Link>
+          </Button>
+        </div>
+      ) : null}
       <div className="relative mb-5 max-w-md">
         <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search all your drives" aria-label="Search all your drives" className="h-9 pl-8" />

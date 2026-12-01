@@ -9,8 +9,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
-import { readTelegramConfig } from '../server/drive/config.js';
 import { checkFile, parseUserMap, planImport } from '../server/drive/import-plan.js';
+import { loadDriveConfig } from '../server/drive/settings.js';
 import { createTelegram, locationOfMessage } from '../server/drive/telegram.js';
 
 const { values } = parseArgs({ options: { db: { type: 'string' }, users: { type: 'string' }, commit: { type: 'boolean', default: false } } });
@@ -19,7 +19,8 @@ const fail = (message) => {
   process.exit(1);
 };
 if (!values.db || !existsSync(values.db)) fail('Give the old database: --db telegram_drive.db');
-for (const name of ['VITE_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'TELEGRAM_SESSION']) if (!process.env[name]) fail(`${name} is not set.`);
+const drive = await loadDriveConfig();
+if (!drive.enabled) fail(`${drive.reason}. Connect Telegram in Flow first: Drive, Storage connection.`);
 
 const sqlite = new DatabaseSync(values.db, { readOnly: true });
 const rows = (sql) => {
@@ -49,13 +50,13 @@ console.log(`Found ${plan.folders.length} folders, ${plan.files.length} files, $
 list('Needs attention', plan.problems);
 if (plan.blockers.length > 0) fail(plan.blockers.join('\n'));
 
-const admin = createClient(process.env.VITE_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const admin = createClient(drive.supabaseUrl, drive.serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
 const must = async (query, what) => {
   const { data, error } = await query;
   if (error) throw new Error(`${what}: ${error.message}`);
   return data;
 };
-const telegram = createTelegram(readTelegramConfig());
+const telegram = createTelegram(drive.telegram);
 
 try {
   const company = await must(admin.from('drives').select('id, name').eq('is_company', true).single(), 'Company drive (is the drive migration applied?)');
