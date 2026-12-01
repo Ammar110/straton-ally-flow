@@ -94,8 +94,8 @@ export function ChatFilePreview({ file, onClose }: { file: Pick<Attachment, 'fil
             isImage ? <img src={link.url} alt={file.file_name} className="mx-auto max-h-[72vh] object-contain" /> :
             mime.startsWith('video/') ? <video src={link.url} controls className="mx-auto max-h-[72vh] w-full bg-black" /> :
             mime.startsWith('audio/') ? <audio src={link.url} controls className="mx-auto my-16 w-[90%]" /> :
-            content === null ? <div className="flex h-52 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading preview…</div> :
-            isDocx ? <article className="prose prose-sm dark:prose-invert mx-auto max-w-3xl px-6 py-5" dangerouslySetInnerHTML={{ __html: content }} /> :
+            (isDocx || isText) && content === null ? <div className="flex h-52 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading preview…</div> :
+            isDocx ? <article className="prose prose-sm dark:prose-invert mx-auto max-w-3xl px-6 py-5" dangerouslySetInnerHTML={{ __html: content ?? '' }} /> :
             isText ? <div><pre className="whitespace-pre-wrap break-words p-5 font-mono text-xs leading-5">{content}</pre>{truncated ? <p className="border-t p-3 text-xs text-muted-foreground">Showing the first 512 KB. Download for the full file.</p> : null}</div> :
             <p className="p-8 text-center text-sm text-muted-foreground">This file type has no preview. Download it to open it.</p>}
         </div>

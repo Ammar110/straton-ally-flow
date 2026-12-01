@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Check, AtSign, Headphones, MessageSquare, Trash2, Loader2, ArrowUpRight, Clock, AlarmClock, Timer, ShieldCheck, ShieldX } from 'lucide-react';
+import { Bell, Check, AtSign, Headphones, MessageSquare, MessageSquareReply, Trash2, Loader2, ArrowUpRight, Clock, AlarmClock, Timer, ShieldCheck, ShieldX } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +15,8 @@ type WorkNotificationType =
   | 'mention'
   | 'message'
   | 'huddle_started'
+  | 'chat_reminder'
+  | 'thread_reply'
   | 'attendance_checkout_reminder'
   | 'attendance_auto_checkout'
   | 'overtime_request'
@@ -49,6 +51,8 @@ const notificationTypes: WorkNotificationType[] = [
   'mention',
   'message',
   'huddle_started',
+  'chat_reminder',
+  'thread_reply',
   'attendance_checkout_reminder',
   'attendance_auto_checkout',
   'overtime_request',
@@ -65,6 +69,8 @@ const notificationTypeLabels: Record<WorkNotificationType, string> = {
   mention: 'Mention',
   message: 'Message',
   huddle_started: 'Huddle',
+  chat_reminder: 'Message reminder',
+  thread_reply: 'Thread reply',
   attendance_checkout_reminder: 'Checkout reminder',
   attendance_auto_checkout: 'Auto checkout',
   overtime_request: 'Overtime request',
@@ -264,6 +270,10 @@ export function Notifications() {
         return <MessageSquare className="h-4 w-4 text-green-600" />;
       case 'huddle_started':
         return <Headphones className="h-4 w-4 text-primary" />;
+      case 'chat_reminder':
+        return <AlarmClock className="h-4 w-4 text-primary" />;
+      case 'thread_reply':
+        return <MessageSquareReply className="h-4 w-4 text-blue-600" />;
       case 'attendance_checkout_reminder':
         return <AlarmClock className="h-4 w-4 text-amber-600" />;
       case 'attendance_auto_checkout':

@@ -1,40 +1,46 @@
 -- Personal message actions and conversation pins. The message/channel checks
 -- prevent a client from attaching an action to an unrelated conversation.
-CREATE TABLE public.chat_saved_messages (
+CREATE TABLE IF NOT EXISTS public.chat_saved_messages (
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   message_id uuid NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
   channel_id uuid NOT NULL REFERENCES public.channels(id) ON DELETE CASCADE,
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, message_id)
 );
-CREATE INDEX chat_saved_messages_recent_idx ON public.chat_saved_messages (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS chat_saved_messages_recent_idx ON public.chat_saved_messages (user_id, created_at DESC);
 ALTER TABLE public.chat_saved_messages ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, DELETE ON public.chat_saved_messages TO authenticated;
+DROP POLICY IF EXISTS chat_saved_select ON public.chat_saved_messages;
 CREATE POLICY chat_saved_select ON public.chat_saved_messages FOR SELECT TO authenticated
   USING (user_id = auth.uid() AND public.can_read_channel(channel_id));
+DROP POLICY IF EXISTS chat_saved_insert ON public.chat_saved_messages;
 CREATE POLICY chat_saved_insert ON public.chat_saved_messages FOR INSERT TO authenticated
   WITH CHECK (user_id = auth.uid() AND public.can_read_channel(channel_id)
     AND EXISTS (SELECT 1 FROM public.messages m WHERE m.id = message_id AND m.channel_id = chat_saved_messages.channel_id AND m.deleted_at IS NULL));
+DROP POLICY IF EXISTS chat_saved_delete ON public.chat_saved_messages;
 CREATE POLICY chat_saved_delete ON public.chat_saved_messages FOR DELETE TO authenticated USING (user_id = auth.uid());
 
-CREATE TABLE public.chat_pinned_messages (
+CREATE TABLE IF NOT EXISTS public.chat_pinned_messages (
   message_id uuid PRIMARY KEY REFERENCES public.messages(id) ON DELETE CASCADE,
   channel_id uuid NOT NULL REFERENCES public.channels(id) ON DELETE CASCADE,
   pinned_by uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX chat_pinned_channel_idx ON public.chat_pinned_messages (channel_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS chat_pinned_channel_idx ON public.chat_pinned_messages (channel_id, created_at DESC);
 ALTER TABLE public.chat_pinned_messages ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, DELETE ON public.chat_pinned_messages TO authenticated;
+DROP POLICY IF EXISTS chat_pins_select ON public.chat_pinned_messages;
 CREATE POLICY chat_pins_select ON public.chat_pinned_messages FOR SELECT TO authenticated
   USING (public.can_read_channel(channel_id));
+DROP POLICY IF EXISTS chat_pins_insert ON public.chat_pinned_messages;
 CREATE POLICY chat_pins_insert ON public.chat_pinned_messages FOR INSERT TO authenticated
   WITH CHECK (pinned_by = auth.uid() AND public.can_post_in_channel(channel_id)
     AND EXISTS (SELECT 1 FROM public.messages m WHERE m.id = message_id AND m.channel_id = chat_pinned_messages.channel_id AND m.deleted_at IS NULL));
+DROP POLICY IF EXISTS chat_pins_delete ON public.chat_pinned_messages;
 CREATE POLICY chat_pins_delete ON public.chat_pinned_messages FOR DELETE TO authenticated
   USING (public.can_post_in_channel(channel_id));
 
-CREATE TABLE public.chat_thread_mutes (
+CREATE TABLE IF NOT EXISTS public.chat_thread_mutes (
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   parent_message_id uuid NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
   channel_id uuid NOT NULL REFERENCES public.channels(id) ON DELETE CASCADE,
@@ -43,14 +49,17 @@ CREATE TABLE public.chat_thread_mutes (
 );
 ALTER TABLE public.chat_thread_mutes ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, DELETE ON public.chat_thread_mutes TO authenticated;
+DROP POLICY IF EXISTS chat_thread_mutes_select ON public.chat_thread_mutes;
 CREATE POLICY chat_thread_mutes_select ON public.chat_thread_mutes FOR SELECT TO authenticated
   USING (user_id = auth.uid() AND public.can_read_channel(channel_id));
+DROP POLICY IF EXISTS chat_thread_mutes_insert ON public.chat_thread_mutes;
 CREATE POLICY chat_thread_mutes_insert ON public.chat_thread_mutes FOR INSERT TO authenticated
   WITH CHECK (user_id = auth.uid() AND public.can_read_channel(channel_id)
     AND EXISTS (SELECT 1 FROM public.messages m WHERE m.id = parent_message_id AND m.channel_id = chat_thread_mutes.channel_id AND m.parent_id IS NULL));
+DROP POLICY IF EXISTS chat_thread_mutes_delete ON public.chat_thread_mutes;
 CREATE POLICY chat_thread_mutes_delete ON public.chat_thread_mutes FOR DELETE TO authenticated USING (user_id = auth.uid());
 
-CREATE TABLE public.chat_message_reminders (
+CREATE TABLE IF NOT EXISTS public.chat_message_reminders (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   message_id uuid NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
@@ -59,14 +68,17 @@ CREATE TABLE public.chat_message_reminders (
   created_at timestamptz NOT NULL DEFAULT now(),
   sent_at timestamptz
 );
-CREATE INDEX chat_reminders_due_idx ON public.chat_message_reminders (remind_at) WHERE sent_at IS NULL;
-CREATE INDEX chat_reminders_user_idx ON public.chat_message_reminders (user_id, remind_at) WHERE sent_at IS NULL;
+CREATE INDEX IF NOT EXISTS chat_reminders_due_idx ON public.chat_message_reminders (remind_at) WHERE sent_at IS NULL;
+CREATE INDEX IF NOT EXISTS chat_reminders_user_idx ON public.chat_message_reminders (user_id, remind_at) WHERE sent_at IS NULL;
 ALTER TABLE public.chat_message_reminders ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, DELETE ON public.chat_message_reminders TO authenticated;
+DROP POLICY IF EXISTS chat_reminders_select ON public.chat_message_reminders;
 CREATE POLICY chat_reminders_select ON public.chat_message_reminders FOR SELECT TO authenticated USING (user_id = auth.uid());
+DROP POLICY IF EXISTS chat_reminders_insert ON public.chat_message_reminders;
 CREATE POLICY chat_reminders_insert ON public.chat_message_reminders FOR INSERT TO authenticated
   WITH CHECK (user_id = auth.uid() AND sent_at IS NULL AND remind_at > now() AND public.can_read_channel(channel_id)
     AND EXISTS (SELECT 1 FROM public.messages m WHERE m.id = message_id AND m.channel_id = chat_message_reminders.channel_id AND m.deleted_at IS NULL));
+DROP POLICY IF EXISTS chat_reminders_delete ON public.chat_message_reminders;
 CREATE POLICY chat_reminders_delete ON public.chat_message_reminders FOR DELETE TO authenticated USING (user_id = auth.uid() AND sent_at IS NULL);
 
 ALTER TABLE public.work_notifications DROP CONSTRAINT IF EXISTS work_notifications_type_check;
@@ -81,12 +93,12 @@ CREATE OR REPLACE FUNCTION public.deliver_chat_message_reminders()
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE job record; delivered integer := 0;
 BEGIN
-  FOR job IN SELECT r.id, r.user_id, r.message_id, r.channel_id, m.body
+  FOR job IN SELECT r.id, r.user_id, r.message_id, r.channel_id, m.body, m.deleted_at
     FROM public.chat_message_reminders r JOIN public.messages m ON m.id = r.message_id
     WHERE r.sent_at IS NULL AND r.remind_at <= now()
     ORDER BY r.remind_at LIMIT 100 FOR UPDATE OF r SKIP LOCKED
   LOOP
-    IF public.can_read_channel(job.channel_id, job.user_id) THEN
+    IF job.deleted_at IS NULL AND public.can_read_channel(job.channel_id, job.user_id) THEN
       INSERT INTO public.work_notifications (user_id, type, title, body, action_url, metadata)
       VALUES (job.user_id, 'chat_reminder', 'Message reminder', left(job.body, 140),
         '/chat/' || job.channel_id || '#m-' || job.message_id,
@@ -135,6 +147,7 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+DROP TRIGGER IF EXISTS notify_chat_thread_reply ON public.messages;
 CREATE TRIGGER notify_chat_thread_reply AFTER INSERT ON public.messages
   FOR EACH ROW EXECUTE FUNCTION public.notify_chat_thread_reply();
 

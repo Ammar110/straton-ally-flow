@@ -340,14 +340,13 @@ function AttachmentView({ file }: { file: Attachment }) {
   const isImage = file.mime_type?.startsWith('image/') && file.mime_type !== 'image/svg+xml';
   if (isImage && !broken && !unavailable) {
     return (
-      <button type="button" onClick={() => setPreviewOpen(true)} className="block overflow-hidden rounded-md border border-border bg-muted text-left" aria-label={`Preview ${file.file_name}`}>
+      <><button type="button" onClick={() => setPreviewOpen(true)} className="block overflow-hidden rounded-md border border-border bg-muted text-left" aria-label={`Preview ${file.file_name}`}>
         {url ? (
           <img src={url} alt={file.file_name} loading="lazy" onError={() => setBroken(true)} className="max-h-64 max-w-[360px] object-contain" />
         ) : (
           <div className="h-32 w-48 animate-pulse" />
         )}
-        {previewOpen ? <ChatFilePreview file={file} onClose={() => setPreviewOpen(false)} /> : null}
-      </button>
+      </button>{previewOpen ? <ChatFilePreview file={file} onClose={() => setPreviewOpen(false)} /> : null}</>
     );
   }
   if (file.mime_type?.startsWith('audio/') && !broken && !unavailable) {

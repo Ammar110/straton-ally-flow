@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/useAuth';
 import { channelLabel, tokensToNames } from '../format';
-import { getChatFileLink, useDirectory, useMyChannels, useSendMessage } from '../api';
+import { getChatFileLink, useDirectory, useMyChannels, useOpenDm, useSendMessage } from '../api';
 import { usePinnedMessages, useSavedMessages } from '../message-tools';
 import type { ChatMessage } from '../types';
 
@@ -17,8 +17,9 @@ const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export function ForwardMessageDialog({ message, onClose }: { message: ChatMessage; onClose: () => void }) {
   const { user } = useAuth();
   const { data: channels = [] } = useMyChannels();
-  const { byId } = useDirectory();
+  const { byId, people } = useDirectory();
   const send = useSendMessage();
+  const openDm = useOpenDm();
   const [targetId, setTargetId] = useState('');
   const [query, setQuery] = useState('');
   const [note, setNote] = useState('');
@@ -28,6 +29,7 @@ export function ForwardMessageDialog({ message, onClose }: { message: ChatMessag
     if (channel.posting_policy === 'managers' && user?.accessRole !== 'admin' && user?.accessRole !== 'manager') return false;
     return channelLabel(channel, byId, user?.id).toLowerCase().includes(query.toLowerCase());
   }), [channels, byId, user?.id, user?.accessRole, query]);
+  const availablePeople = useMemo(() => people.filter((person) => person.user_id !== user?.id && person.status === 'active' && person.full_name.toLowerCase().includes(query.toLowerCase())).slice(0, 12), [people, user?.id, query]);
 
   const submit = async () => {
     if (!targetId || !user) return;
@@ -43,8 +45,9 @@ export function ForwardMessageDialog({ message, onClose }: { message: ChatMessag
         if (blob.size > MAX_FILE_BYTES) throw new Error(`${attachment.file_name} is too large to forward.`);
         files.push(new File([blob], attachment.file_name, { type: attachment.mime_type ?? blob.type }));
       }
+      const channelId = targetId.startsWith('user:') ? await openDm.mutateAsync([targetId.slice(5)]) : targetId;
       await send.mutateAsync({
-        channelId: targetId,
+        channelId,
         body: [note.trim(), tokensToNames(message.body, byId)].filter(Boolean).join('\n\n') || 'Shared a file',
         mentions: [],
         files,
@@ -61,7 +64,7 @@ export function ForwardMessageDialog({ message, onClose }: { message: ChatMessag
     <DialogContent className="sm:max-w-lg">
       <DialogHeader><DialogTitle className="flex items-center gap-2"><Forward className="h-4 w-4 text-primary" />Forward message</DialogTitle><DialogDescription>Send a copy of this message and its files to another conversation.</DialogDescription></DialogHeader>
       <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm"><p className="mb-1 text-xs font-semibold text-muted-foreground">{author}</p><p className="line-clamp-3 whitespace-pre-wrap">{tokensToNames(message.body, byId) || `${message.message_attachments.length} file(s)`}</p></div>
-      <div className="space-y-2"><label htmlFor="forward-search" className="text-xs font-semibold">Choose a conversation</label><Input id="forward-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search channels and messages" /><div className="max-h-48 overflow-y-auto rounded-md border border-border p-1" role="radiogroup" aria-label="Forward destination">{available.map((channel) => <button key={channel.id} type="button" role="radio" aria-checked={targetId === channel.id} onClick={() => setTargetId(channel.id)} className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm hover:bg-muted ${targetId === channel.id ? 'bg-primary/10 text-primary' : ''}`}><Hash className="h-4 w-4 shrink-0" /><span className="truncate">{channelLabel(channel, byId, user?.id)}</span></button>)}{!available.length ? <p className="p-3 text-xs text-muted-foreground">No conversations found.</p> : null}</div></div>
+      <div className="space-y-2"><label htmlFor="forward-search" className="text-xs font-semibold">Choose a conversation</label><Input id="forward-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search channels and people" /><div className="max-h-48 overflow-y-auto rounded-md border border-border p-1" role="radiogroup" aria-label="Forward destination">{available.map((channel) => <button key={channel.id} type="button" role="radio" aria-checked={targetId === channel.id} onClick={() => setTargetId(channel.id)} className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm hover:bg-muted ${targetId === channel.id ? 'bg-primary/10 text-primary' : ''}`}><Hash className="h-4 w-4 shrink-0" /><span className="truncate">{channelLabel(channel, byId, user?.id)}</span></button>)}{availablePeople.map((person) => <button key={person.user_id} type="button" role="radio" aria-checked={targetId === `user:${person.user_id}`} onClick={() => setTargetId(`user:${person.user_id}`)} className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-sm hover:bg-muted ${targetId === `user:${person.user_id}` ? 'bg-primary/10 text-primary' : ''}`}><span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">{person.full_name.slice(0, 1)}</span><span className="truncate">{person.full_name}</span></button>)}{!available.length && !availablePeople.length ? <p className="p-3 text-xs text-muted-foreground">No conversations found.</p> : null}</div></div>
       <div className="space-y-1.5"><label htmlFor="forward-note" className="text-xs font-semibold">Add a note <span className="font-normal text-muted-foreground">(optional)</span></label><Textarea id="forward-note" value={note} onChange={(event) => setNote(event.target.value)} rows={2} maxLength={1000} placeholder="Why are you sharing this?" /></div>
       <DialogFooter><Button variant="ghost" onClick={onClose}>Cancel</Button><Button onClick={() => void submit()} disabled={!targetId || send.isPending}>{send.isPending ? 'Forwarding…' : 'Forward'}</Button></DialogFooter>
     </DialogContent>
