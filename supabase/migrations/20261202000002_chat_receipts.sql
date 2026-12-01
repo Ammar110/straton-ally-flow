@@ -108,9 +108,9 @@ $$;
 -- What arrived while this person's app was closed: the newest message by someone
 -- else in each of their DMs. The app acknowledges with mark_chat_delivered().
 CREATE OR REPLACE FUNCTION public.get_undelivered_chat_messages()
-RETURNS TABLE (message_id uuid)
+RETURNS TABLE (message_id uuid, channel_id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-  SELECT newest.id
+  SELECT newest.id, r.channel_id
   FROM public.chat_receipts r
   JOIN public.channels c ON c.id = r.channel_id AND c.kind = 'dm' AND c.last_message_at > r.delivered_through
   CROSS JOIN LATERAL (
