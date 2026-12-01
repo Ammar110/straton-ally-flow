@@ -4,7 +4,7 @@ import { CHUNK_BYTES, TELEGRAM_PART_BYTES } from './config.js';
 import { cipherAt, hashDrivePassword, newFileKey, randomInt64, sha256Hex, signTicket, unwrapFileKey, verifyDrivePassword, verifyTicket, wrapFileKey } from './crypto.js';
 import { PartsLostError } from './errors.js';
 import { contentDisposition, createByteCache, createQueue, createRateLimiter, createSlots, inlineType, parseRange } from './http.js';
-import { legacyFileFromMessage } from './import-plan.js';
+import { LegacyError, MAX_DATABASE_BYTES, createLegacyImport } from './legacy.js';
 import { purgeOnce } from './purge.js';
 import { StoreError } from './store.js';
 
@@ -121,7 +121,7 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
   const imageLoads = new Map();
   const publicImageLimit = createRateLimiter({ limit: 3000, windowMs: 10 * 60_000 });
   const shareLimit = createRateLimiter({ limit: 120, windowMs: 10 * 60_000 });
-  const legacyImportLimit = createRateLimiter({ limit: 5, windowMs: 15 * 60_000 });
+  const legacyImportLimit = createRateLimiter({ limit: 10, windowMs: 15 * 60_000 });
   /** Uploads being worked on right now: one request at a time per upload. */
   const busy = new Set();
 
@@ -205,40 +205,44 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
     res.json({ unlockedUntil: until });
   }));
 
+  let purging = null;
+  /** Every file that is due, 100 at a time. What fails is tried again by the hourly clean-up. */
+  const purgeAll = () => {
+    const run = async () => {
+      try {
+        while ((await purgeOnce({ config, telegram, store, log })) > 0);
+      } catch (error) {
+        log.error('Drive: emptying the trash stopped:', error?.message ?? error);
+      }
+    };
+    // One at a time. A second one starts after the first, so it sees what was added meanwhile.
+    purging = (purging ?? Promise.resolve()).then(run);
+    return purging;
+  };
   router.post('/drives/:id/empty-trash', signedIn, wrap(async (req, res) => {
     const id = requireUuid(req.params.id, 'Drive');
     const queued = await store.rpc('drive_server_empty_trash', { _user_id: req.userId, _drive_id: id });
-    const removed = queued > 0 ? await purgeOnce({ config, telegram, store, log }) : 0;
-    res.json({ queued, removed });
+    // A large trash takes longer than a web request may, so it goes on after the answer.
+    if (queued > 0) void purgeAll();
+    res.json({ queued });
   }));
 
   // -------------------------------------------------------- old drive recovery
-  router.post('/legacy-import', signedIn, json, wrap(async (req, res) => {
-    if (!legacyImportLimit(req.userId)) throw new HttpError(429, 'Please wait before checking Saved Messages again.');
+  const legacy = createLegacyImport({ telegram, store, log });
+  /** Unlike has_role, also says no to an admin who was deactivated. */
+  const adminOnly = wrap(async (req, res, next) => {
+    if ((await store.rpc('drive_server_is_admin', { _user_id: req.userId })) !== true) throw new HttpError(403, 'Only admins can import the old drive.');
+    next();
+  });
+  router.get('/legacy-import', signedIn, adminOnly, (req, res) => res.json(legacy.status()));
+  // The body is telegram_drive.db, or empty to look at Saved Messages alone.
+  router.post('/legacy-import/scan', signedIn, adminOnly, express.raw({ type: 'application/octet-stream', limit: MAX_DATABASE_BYTES, inflate: false }), wrap(async (req, res) => {
+    if (!legacyImportLimit(req.userId)) throw new HttpError(429, 'Please wait a few minutes before looking again.');
+    res.status(202).json(await legacy.scan(Buffer.isBuffer(req.body) && req.body.length > 0 ? req.body : null));
+  }));
+  router.post('/legacy-import/run', signedIn, adminOnly, json, wrap(async (req, res) => {
     const driveId = requireUuid(req.body?.driveId, 'Drive');
-    // Authorize the admin before Telegram history is read; only create the import folder if new files are found.
-    const admin = await store.rpc('has_role', { _user_id: req.userId, _role: 'admin' });
-    if (!admin) throw new HttpError(403, 'Only admins can import the old drive.');
-    const scan = await telegram.legacyDocuments();
-    const signed = scan.messages.map(legacyFileFromMessage).filter(Boolean);
-    const known = new Set();
-    for (let i = 0; i < signed.length; i += 500) {
-      const ids = signed.slice(i, i + 500).map((f) => f.message_id);
-      for (const id of (await store.rpc('drive_server_import_known', { _ids: ids })) ?? []) known.add(Number(id));
-    }
-    const files = signed.filter((f) => !known.has(f.message_id));
-    let added = 0;
-    if (files.length > 0) {
-      const root = await store.rpc('drive_server_import_root', { _user_id: req.userId, _drive_id: driveId });
-      for (let i = 0; i < files.length; i += 30) {
-        const result = await store.rpc('drive_server_import', {
-          _user_id: req.userId, _drive_id: driveId, _root: root,
-          _folders: [], _files: files.slice(i, i + 30), _notes: [],
-        });
-        added += Number(result?.added ?? 0);
-      }
-    }
-    res.json({ scanned: scan.scanned, found: signed.length, added, alreadyImported: signed.length - files.length, truncated: scan.truncated });
+    res.status(202).json(await legacy.run(req.userId, { driveId, photos: req.body?.photos === true }));
   }));
 
   // ---------------------------------------------------------------- uploads
@@ -511,11 +515,11 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
     if (res.headersSent) return res.destroy();
     for (const header of ['Content-Disposition', 'Content-Length', 'Content-Range', 'Accept-Ranges']) res.removeHeader(header);
     if (error instanceof HttpError) return res.status(error.status).json({ error: error.message, ...error.extra });
-    if (error instanceof StoreError) return res.status(error.status).json({ error: error.message });
+    if (error instanceof StoreError || error instanceof LegacyError) return res.status(error.status).json({ error: error.message });
     if (error instanceof PartsLostError) {
       return res.status(410).json({ error: 'Telegram dropped this unfinished upload. Please upload the file again.', restart: true });
     }
-    if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'The chunk is too large.' });
+    if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'That is too large.' });
     if (error?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid request.' });
     log.error('Drive: request failed:', error?.message ?? error);
     return res.status(502).json({ error: "The drive couldn't reach its storage. Please try again." });

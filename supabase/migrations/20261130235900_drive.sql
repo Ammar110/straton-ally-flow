@@ -9,6 +9,13 @@
 --   * Browsers never write folders or files directly: they call the RPCs below.
 --     Functions named drive_server_* are for the service role only.
 
+-- Later migrations replaced parts of this one. Running it on top of them would undo them.
+DO $superseded$ BEGIN
+  IF to_regclass('private.drive_passwords') IS NOT NULL THEN
+    RAISE EXCEPTION 'The shared drive is already newer than this migration (20261201235910 is applied). Nothing was changed.';
+  END IF;
+END $superseded$;
+
 -- ---------------------------------------------------------------------
 -- Tables
 -- ---------------------------------------------------------------------

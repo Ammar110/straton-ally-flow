@@ -199,23 +199,24 @@ describe('telegram', () => {
     await t.deleteMessage('channel', 9);
     expect(calls.slice(before).map((c) => c._)).toEqual(['messages.getMessages', 'messages.getMessages']);
   });
-  it('pages Saved Messages document metadata for legacy recovery', async () => {
-    const stored = '123e4567-e89b-42d3-a456-426614174000_report.pdf';
-    const { telegram, calls } = setup((request) => {
-      if (request._ !== 'messages.search') return null;
-      return {
-        messages: [{
-          _: 'message', id: 71, date: 1_767_225_600, message: 'report.pdf', peerId: { _: 'peerUser', userId: 42 },
-          media: { _: 'messageMediaDocument', document: { _: 'document', size: 9, mimeType: 'application/pdf', attributes: [{ _: 'documentAttributeFilename', fileName: stored }] } },
-        }],
-      };
-    });
-    expect(await telegram.legacyDocuments()).toEqual({
-      messages: [{ messageId: 71, caption: 'report.pdf', storedName: stored, size: 9, mimeType: 'application/pdf', createdAt: '2026-01-01T00:00:00.000Z' }],
-      scanned: 1,
-      truncated: false,
-    });
-    expect(calls.at(-1).request).toMatchObject({ _: 'messages.search', peer: { _: 'inputPeerSelf' }, filter: { _: 'inputMessagesFilterDocument' } });
+  it('reads every kind of file in Saved Messages, page by page, and nothing else', async () => {
+    const stored = '123e4567-e89b-42d3-a456-426614174000_clip.mp4';
+    const at = (id, media, over = {}) => ({ _: 'message', id, date: 1_767_225_600, message: 'c', peerId: { _: 'peerUser', userId: 42 }, media, ...over });
+    const file = (mimeType, name) => ({ _: 'messageMediaDocument', document: { _: 'document', size: 9, mimeType, attributes: name ? [{ _: 'documentAttributeVideo' }, { _: 'documentAttributeFilename', fileName: name }] : [] } });
+    const photo = { _: 'messageMediaPhoto', photo: { _: 'photo', sizes: [{ _: 'photoSize', type: 'y', size: 77 }] } };
+    const first = [
+      at(300, file('video/mp4', stored)), at(299, photo), at(298, undefined), at(297, file('audio/mpeg', 'x'), { peerId: { _: 'peerUser', userId: 43 } }),
+      at(296, file('audio/mpeg', null), { fwdFrom: {} }), { _: 'messageEmpty', id: 295 },
+    ];
+    const pages = { 0: first, 295: [at(2, file('application/pdf', 'y'))], 2: [] };
+    const { telegram, calls } = setup((r) => (r._ === 'messages.getHistory' ? { messages: pages[r.offsetId] } : null));
+    const out = [];
+    for await (const page of telegram.savedMessages()) out.push(...page);
+    expect(out.map((m) => [m.messageId, m.mimeType, m.storedName, m.size, m.photo, m.forwarded])).toEqual([
+      [300, 'video/mp4', stored, 9, false, false], [299, null, null, 77, true, false], [296, 'audio/mpeg', null, 9, false, true], [2, 'application/pdf', 'y', 9, false, false],
+    ]);
+    expect(out[0].createdAt).toBe('2026-01-01T00:00:00.000Z');
+    expect(calls.map((c) => [c.request.peer._, c.request.offsetId])).toEqual([['inputPeerSelf', 0], ['inputPeerSelf', 295], ['inputPeerSelf', 2]]);
   });
 
   it('picks the largest size of a compressed photo', () => {
@@ -310,12 +311,25 @@ describe('routes', () => {
   let rpcCalls;
   let drivePassword;
   let imported;
+  let due = 0;
   const store = {
     userId: async (t) => ({ alice: 'alice', bob: 'bob' })[t] ?? null,
     rpc: async (name, a) => {
       rpcCalls.push(name);
       switch (name) {
         case 'has_role': return a._user_id === 'bob';
+        case 'drive_server_is_admin': return a._user_id === 'bob' && !revoked.has('bob');
+        case 'drive_server_empty_trash':
+          if (a._user_id !== 'bob') throw new StoreError('Only admins can empty the trash.', 403);
+          due = 250;
+          return due;
+        case 'drive_server_purge_list': return Array.from({ length: Math.min(due, 100) }, (_, i) => ({ file_id: `f${due - i}`, peer: 'self', message_id: '1' }));
+        case 'drive_server_purge_claim': return true;
+        case 'drive_server_purge_file':
+          due -= 1;
+          return null;
+        case 'drive_server_stored_purge_list': return [];
+        case 'drive_server_cleanup': return null;
         case 'drive_server_set_password':
           if (a._user_id !== 'bob') throw new StoreError('Only admins can set a drive password.', 403);
           drivePassword = a._hash;
@@ -365,14 +379,13 @@ describe('routes', () => {
       return 101;
     },
     locate: async (_, id) => (messages.has(id) ? { size: messages.get(id).length } : null),
-    legacyDocuments: async () => ({
-      scanned: 3,
-      truncated: false,
-      messages: [81, 82].map((messageId) => ({
+    deleteMessage: async () => {},
+    async *savedMessages() {
+      yield [81, 82].map((messageId) => ({
         messageId, caption: `${messageId}.pdf`, storedName: `123e4567-e89b-42d3-a456-426614174000_${messageId}.pdf`,
-        size: messageId, mimeType: 'application/pdf', createdAt: '2026-01-01T00:00:00Z',
-      })),
-    }),
+        size: messageId, mimeType: 'application/pdf', createdAt: '2026-01-01T00:00:00Z', photo: false, forwarded: false,
+      }));
+    },
     async *read({ messageId, start, end }) {
       reads += 1;
       const all = messages.get(messageId);
@@ -414,7 +427,7 @@ describe('routes', () => {
   });
   it('requires sign-in on every private route', async () => {
     const id = randomUUID();
-    for (const [m, p] of [['POST', '/attachments/tickets'], ['GET', '/status'], ['GET', '/health'], ['POST', '/legacy-import'], ['POST', `/drives/${id}/password`], ['DELETE', `/drives/${id}/password`], ['POST', `/drives/${id}/unlock`], ['POST', `/drives/${id}/empty-trash`], ['POST', '/uploads'], ['GET', `/uploads/${id}`], ['PUT', `/uploads/${id}/parts/0`], ['POST', `/uploads/${id}/complete`], ['POST', `/files/${id}/ticket`]]) {
+    for (const [m, p] of [['POST', '/attachments/tickets'], ['GET', '/status'], ['GET', '/health'], ['GET', '/legacy-import'], ['POST', '/legacy-import/scan'], ['POST', '/legacy-import/run'], ['POST', `/drives/${id}/password`], ['DELETE', `/drives/${id}/password`], ['POST', `/drives/${id}/unlock`], ['POST', `/drives/${id}/empty-trash`], ['POST', '/uploads'], ['GET', `/uploads/${id}`], ['PUT', `/uploads/${id}/parts/0`], ['POST', `/uploads/${id}/complete`], ['POST', `/files/${id}/ticket`]]) {
       for (const as of [null, 'stranger']) expect((await req(p, { method: m, as })).status, `${m} ${p}`).toBe(401);
     }
     expect(rpcCalls).toEqual([]);
@@ -433,26 +446,39 @@ describe('routes', () => {
     expect((await req(`/drives/${driveId}/password`, { method: 'DELETE', as: 'bob' })).status).toBe(200);
     expect(drivePassword).toBeNull();
   });
-  it('finds only signed old-drive documents and imports idempotently for an admin', async () => {
-    expect((await req('/legacy-import', { method: 'POST', json: { driveId } })).status).toBe(403);
-    const res = await req('/legacy-import', { method: 'POST', as: 'bob', json: { driveId } });
-    expect(await res.json()).toEqual({ scanned: 3, found: 2, added: 1, alreadyImported: 1, truncated: false });
+  it('finds old files, shows them, and imports them for an admin', async () => {
+    const body = { driveId };
+    for (const as of ['alice']) {
+      expect((await req('/legacy-import', { as })).status).toBe(403);
+      expect((await req('/legacy-import/scan', { method: 'POST', as })).status).toBe(403);
+      expect((await req('/legacy-import/run', { method: 'POST', as, json: body })).status).toBe(403);
+    }
+    revoked.add('bob'); // deactivated, but still an admin by role
+    expect((await req('/legacy-import/scan', { method: 'POST', as: 'bob' })).status).toBe(403);
+    revoked.delete('bob');
+    expect((await req('/legacy-import/run', { method: 'POST', as: 'bob', json: body })).status).toBe(409);
+    expect((await req('/legacy-import/scan', { method: 'POST', as: 'bob', body: Buffer.from('junk'), headers: { 'Content-Type': 'application/octet-stream' } })).status).toBe(400);
+    expect((await req('/legacy-import/scan', { method: 'POST', as: 'bob' })).status).toBe(202);
+    const settled = async () => {
+      for (;;) {
+        const s = await (await req('/legacy-import', { as: 'bob' })).json();
+        if (s.state !== 'scanning' && s.state !== 'importing') return s;
+      }
+    };
+    expect(await settled()).toMatchObject({ state: 'ready', scanned: 2, files: 1, alreadyImported: 1 });
+    expect(rpcCalls).not.toContain('drive_server_import_root');
+    expect((await req('/legacy-import/run', { method: 'POST', as: 'bob', json: { driveId: 'x' } })).status).toBe(400);
+    expect((await req('/legacy-import/run', { method: 'POST', as: 'bob', json: body })).status).toBe(202);
+    expect(await settled()).toMatchObject({ state: 'done', added: 1 });
     expect(imported).toHaveLength(1);
     expect(imported[0]).toMatchObject({ name: '81.pdf', message_id: 81 });
   });
-  it('skips creating the import folder when all recognized old-drive files are already imported', async () => {
-    const originalKnown = store.rpc;
-    const orig = store.rpc;
-    store.rpc = async (name, a) => (name === 'drive_server_import_known' ? a._ids : orig(name, a));
-    try {
-      rpcCalls = [];
-      const res = await req('/legacy-import', { method: 'POST', as: 'bob', json: { driveId } });
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ scanned: 3, found: 2, added: 0, alreadyImported: 2, truncated: false });
-      expect(rpcCalls).not.toContain('drive_server_import_root');
-    } finally {
-      store.rpc = originalKnown;
-    }
+  it('empties a large trash completely, after answering', async () => {
+    const id = randomUUID();
+    expect((await req(`/drives/${id}/empty-trash`, { method: 'POST' })).status).toBe(403);
+    expect(await (await req(`/drives/${id}/empty-trash`, { method: 'POST', as: 'bob' })).json()).toEqual({ queued: 250 });
+    for (let i = 0; i < 200 && due > 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+    expect(due).toBe(0);
   });
   it('validates uploads', async () => {
     for (const over of [{ size: 0 }, { size: -1 }, { size: 1.5 }, { size: '9' }, { name: 5 }, { driveId: 'x' }, { folderId: 'x' }]) {

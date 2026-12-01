@@ -6,11 +6,13 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState, RowSkeleton } from './components/bits';
 import { errorText } from './components/dialogs';
 import { driveKeys, useDrives, useLegacyImport } from './api';
 import { driveFetch } from './server';
+import type { Drive } from './types';
 
 type ProxyType = 'socks5' | 'mtproto';
 
@@ -326,42 +328,154 @@ function Notice({ children }: { children: ReactNode }) {
   );
 }
 
-function LegacyImportCard({ driveId }: { driveId: string }) {
-  const importer = useLegacyImport();
-  const result = importer.data;
+function Names({ title, names, total }: { title: string; names: string[]; total: number }) {
+  if (total === 0) return null;
   return (
-    <section className="rounded-lg border border-border bg-card p-4">
+    <details className="rounded-md border border-border text-[12px]">
+      <summary className="cursor-pointer px-3 py-2">{title}</summary>
+      <ul className="max-h-48 space-y-0.5 overflow-y-auto border-t border-border px-3 py-2 text-muted-foreground">
+        {names.map((name, i) => (
+          <li key={i} className="break-words">
+            {name}
+          </li>
+        ))}
+        {total > names.length ? <li>and {total - names.length} more</li> : null}
+      </ul>
+    </details>
+  );
+}
+
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/** Two steps on purpose: what was found is shown before anybody else can see it. */
+export function LegacyImportCard({ drives }: { drives: Drive[] }) {
+  const client = useQueryClient();
+  const { status, scan, run } = useLegacyImport();
+  const [database, setDatabase] = useState<File | null>(null);
+  const [driveId, setDriveId] = useState(() => (drives.find((d) => d.is_company) ?? drives[0]).id);
+  const [photos, setPhotos] = useState(false);
+  const job = status.data;
+  const state = job?.state ?? 'idle';
+  const working = scan.isPending || run.isPending || state === 'scanning' || state === 'importing';
+  const target = drives.find((d) => d.id === driveId) ?? drives[0];
+  const problem = scan.error ?? run.error ?? status.error;
+  const toImport = (job?.files ?? 0) + (photos ? job?.photos ?? 0 : 0);
+  // With the old database there can be something to do for files Flow already has.
+  const canImport = toImport > 0 || (job?.database === true && (job.folders ?? 0) + (job.notes ?? 0) + (job.alreadyImported ?? 0) > 0);
+
+  useEffect(() => {
+    if (state !== 'done') return;
+    void client.invalidateQueries({ queryKey: driveKeys.drives() });
+    void client.invalidateQueries({ queryKey: ['drive', 'contents'] });
+    void client.invalidateQueries({ queryKey: ['drive', 'notes'] });
+  }, [state, client]);
+
+  const progress =
+    state === 'scanning'
+      ? `Looking through Saved Messages. ${count(job?.scanned ?? 0, 'file')} checked.`
+      : state === 'importing'
+        ? `Importing ${job?.done ?? 0} of ${job?.total ?? 0}.`
+        : state === 'done'
+          ? [
+              (job?.added ?? 0) > 0 ? `Imported ${count(job?.added ?? 0, 'file')}.` : 'No new files were imported.',
+              (job?.moved ?? 0) > 0 ? `${count(job?.moved ?? 0, 'file')} moved to the right folder.` : '',
+              (job?.notes ?? 0) > 0 ? `${count(job?.notes ?? 0, 'note')} added.` : '',
+              (job?.added ?? 0) > 0 ? 'Look in the folder "Old drive".' : '',
+            ].join(' ')
+          : null;
+
+  return (
+    <section className="space-y-3 rounded-lg border border-border bg-card p-4">
       <div className="flex items-start gap-3">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><History className="h-4 w-4" aria-hidden /></span>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+          <History className="h-4 w-4" aria-hidden />
+        </span>
         <div className="min-w-0">
           <h3 className="text-[14px] font-semibold">Files from the previous drive</h3>
           <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
-            Flow can safely recognize old TelegramDrive documents in Saved Messages and place them in Company drive → Old drive. Running this again does not create duplicates.
+            Finds the files the old TelegramDrive kept in this account's Saved Messages. Nothing is imported until you have seen what was found, and nothing is imported twice.
           </p>
         </div>
       </div>
-      {result ? (
-        <p role="status" className="mt-3 rounded-md bg-muted/60 px-3 py-2 text-[12px] text-muted-foreground">
-          {result.added > 0
-            ? `Imported ${result.added} ${result.added === 1 ? 'file' : 'files'}. ${result.alreadyImported} were already in Flow.`
-            : result.found > 0
-              ? `All ${result.found} recognized files are already in Flow.`
-              : 'No signed old-drive documents were found in this account.'}
-          {result.truncated ? ' The scan reached its safety limit; run it again after importing the old database for a complete migration.' : ''}
+
+      <div className="space-y-1.5">
+        <Label htmlFor="legacy-db">
+          Old database <span className="font-normal text-muted-foreground">(optional)</span>
+        </Label>
+        <Input id="legacy-db" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream" disabled={working} onChange={(e) => setDatabase(e.target.files?.[0] ?? null)} />
+        <p className="text-[12px] text-muted-foreground">
+          <code>telegram_drive.db</code> from the old server, in <code>/app/data</code>. With it, folders, notes and who uploaded a file are kept. Flow reads it once and doesn't keep it.
+        </p>
+      </div>
+
+      {progress ? (
+        <p role="status" className="flex items-center gap-2 rounded-md bg-muted/60 px-3 py-2 text-[12px] text-muted-foreground">
+          {working ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden /> : null}
+          {progress}
         </p>
       ) : null}
-      {importer.isError ? <p role="alert" className="mt-3 text-[12px] text-destructive">{errorText(importer.error)}</p> : null}
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="text-[11px] text-muted-foreground">Folders, notes, and compressed photos still need the old <code>telegram_drive.db</code> import.</p>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          disabled={importer.isPending}
-          onClick={() => importer.mutate(driveId, { onSuccess: (value) => value.added > 0 && toast.success(`${value.added} old drive files imported`) })}
-        >
-          {importer.isPending ? 'Checking…' : result ? 'Check again' : 'Find old files'}
+
+      {state === 'ready' && job ? (
+        <div className="space-y-3">
+          <p role="status" className="rounded-md bg-muted/60 px-3 py-2 text-[12px] text-muted-foreground">
+            {(job.files ?? 0) + (job.photos ?? 0) > 0
+              ? `Found ${count(job.files ?? 0, 'new file')}${(job.photos ?? 0) > 0 ? ` and ${count(job.photos ?? 0, 'photo')} that may be from the old drive` : ''}${job.database ? `, ${count(job.folders ?? 0, 'folder')} and ${count(job.notes ?? 0, 'note')}` : ''}.`
+              : 'No new files of the old drive were found in this account.'}
+            {(job.alreadyImported ?? 0) > 0 ? ` ${count(job.alreadyImported ?? 0, 'file')} already in Flow.` : ''}
+            {(job.files ?? 0) + (job.photos ?? 0) + (job.alreadyImported ?? 0) === 0 ? ' Is this the Telegram account the old drive used?' : ''}
+            {job.truncated ? ' Saved Messages is very large: only the newest part was checked.' : ''}
+          </p>
+          <Names title={`Show ${count(job.files ?? 0, 'file')}`} names={job.fileNames ?? []} total={job.files ?? 0} />
+          {(job.photos ?? 0) > 0 ? (
+            <>
+              <Names title={`Show ${count(job.photos ?? 0, 'photo')}`} names={job.photoNames ?? []} total={job.photos ?? 0} />
+              <div className="flex items-start gap-2">
+                <Checkbox id="legacy-photos" checked={photos} disabled={working} onCheckedChange={(v) => setPhotos(v === true)} className="mt-0.5" />
+                <Label htmlFor="legacy-photos" className="cursor-pointer text-[12px] font-normal leading-relaxed">
+                  Import these photos too. Without the old database they are only recognized by their caption, so check that none of them is private.
+                </Label>
+              </div>
+            </>
+          ) : null}
+          <Names title={`${count(job.problemCount ?? 0, 'item')} can't be imported, or need attention`} names={job.problems ?? []} total={job.problemCount ?? 0} />
+          {canImport ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="legacy-target">Import into</Label>
+              <Select value={target.id} onValueChange={setDriveId} disabled={working}>
+                <SelectTrigger id="legacy-target" className="h-9">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {drives.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[12px] text-muted-foreground">
+                {target.default_role !== 'none' ? 'Every employee can see the files there.' : 'Only people with access to that drive can see the files.'}
+              </p>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {state === 'error' || problem ? (
+        <p role="alert" className="text-[12px] text-destructive">
+          {problem ? errorText(problem) : job?.error}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="outline" disabled={working} onClick={() => scan.mutate(database)}>
+          {state === 'ready' || state === 'done' ? 'Look again' : 'Find old files'}
         </Button>
+        {state === 'ready' && canImport ? (
+          <Button size="sm" disabled={working} onClick={() => run.mutate({ driveId: target.id, photos })}>
+            {toImport > 0 ? `Import ${count(toImport, 'file')}` : 'Apply folders and notes'}
+          </Button>
+        ) : null}
       </div>
     </section>
   );
@@ -371,7 +485,6 @@ function LegacyImportCard({ driveId }: { driveId: string }) {
 export default function SetupPage() {
   const client = useQueryClient();
   const { data: drives = [] } = useDrives();
-  const companyDrive = drives.find((drive) => drive.is_company);
   const { data: setup, isLoading, error, refetch } = useQuery({
     queryKey: ['drive', 'setup'],
     queryFn: () => driveFetch<Setup>('/setup'),
@@ -493,7 +606,7 @@ export default function SetupPage() {
       </div>
       <div className="max-w-md space-y-4">
         {body()}
-        {setup?.connected && companyDrive ? <LegacyImportCard driveId={companyDrive.id} /> : null}
+        {setup?.connected && drives.length > 0 ? <LegacyImportCard drives={drives} /> : null}
       </div>
     </div>
   );

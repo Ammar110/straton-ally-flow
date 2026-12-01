@@ -46,12 +46,12 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
 }
 
 /** JSON call to the Express drive API as the signed-in user. */
-export async function driveFetch<T>(path: string, init: { method?: string; json?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function driveFetch<T>(path: string, init: { method?: string; json?: unknown; body?: Blob; signal?: AbortSignal } = {}): Promise<T> {
   return request<T>(path, {
     method: init.method ?? 'GET',
     signal: init.signal,
-    headers: { ...(await authHeader()), ...(init.json === undefined ? {} : { 'Content-Type': 'application/json' }) },
-    body: init.json === undefined ? undefined : JSON.stringify(init.json),
+    headers: { ...(await authHeader()), ...(init.body ? { 'Content-Type': 'application/octet-stream' } : init.json === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: init.body ?? (init.json === undefined ? undefined : JSON.stringify(init.json)),
   });
 }
 
