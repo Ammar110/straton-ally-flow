@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -35,6 +36,10 @@ const ASSISTANT_PERSON: DirectoryPerson = {
 
 const MENTION_QUERY = /(^|\s)@([^\s@][^@\n]{0,30})?$/;
 
+export interface ComposerHandle {
+  addFiles: (list: FileList | File[]) => void;
+}
+
 export interface ComposerSubmit {
   body: string;
   mentions: string[];
@@ -60,7 +65,7 @@ interface ComposerProps {
   onRecordingChange?: (kind: 'audio' | 'video' | null) => void;
 }
 
-export function Composer({
+export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer({
   people,
   placeholder,
   onSubmit,
@@ -76,7 +81,7 @@ export function Composer({
   maxFileBytes = Infinity,
   onTypingChange,
   onRecordingChange,
-}: ComposerProps) {
+}, ref) {
   const [text, setText] = useState(initialText);
   const [files, setFiles] = useState<File[]>([]);
   const [picked, setPicked] = useState(() => new Map(initialPicked.map((p) => [p.user_id, p])));
@@ -197,8 +202,13 @@ export function Composer({
       }
       next.push(file);
     }
-    setFiles((prev) => [...prev, ...next].slice(0, 10));
+    if (next.length > 0) {
+      setFiles((prev) => [...prev, ...next].slice(0, 10));
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
   };
+
+  useImperativeHandle(ref, () => ({ addFiles }));
 
   const applyResult = (result: FormatResult) => {
     setText(result.text);
@@ -691,7 +701,7 @@ export function Composer({
       </Dialog>
     </div>
   );
-}
+});
 
 const ComposerIconButton = forwardRef<HTMLButtonElement, { label: string; children: ReactNode } & ComponentProps<'button'>>(
   ({ label, children, ...props }, ref) => (
