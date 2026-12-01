@@ -68,7 +68,7 @@ const normalizeNotificationType = (type: string): WorkNotificationType =>
 const notificationTypeLabels: Record<WorkNotificationType, string> = {
   mention: 'Mention',
   message: 'Message',
-  huddle_started: 'Huddle',
+  huddle_started: 'Jam',
   chat_reminder: 'Message reminder',
   thread_reply: 'Thread reply',
   attendance_checkout_reminder: 'Checkout reminder',
@@ -551,7 +551,7 @@ export function Notifications() {
 
                 <Button variant="outline" size="sm" onClick={() => openNotification(notification)}>
                   <ArrowUpRight className="h-3 w-3 mr-1" />
-                  {notification.type === 'huddle_started' ? 'Join huddle' : notification.type === 'overtime_request' ? 'Review' : 'Open'}
+                  {notification.type === 'huddle_started' ? 'Join Jam' : notification.type === 'overtime_request' ? 'Review' : 'Open'}
                 </Button>
 
                 {!notification.is_read ? (

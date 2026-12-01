@@ -6,6 +6,8 @@ import { AuthUser, getCurrentUser, getRedirectPath } from '@/lib/auth';
 import type { Session } from '@supabase/supabase-js';
 import { toast } from '@/hooks/use-toast';
 import { ToastAction } from '@/components/ui/toast';
+import { announceInvite, readInvite } from '@/features/chat/jam-invite';
+import { notificationsPaused } from '@/features/chat/presence';
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -166,12 +168,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             channel_id?: string | null;
             type?: string;
             action_url?: string | null;
-            metadata?: { attendance_id?: string } | null;
+            actor_id?: string | null;
+            created_at?: string;
+            metadata?: ({ attendance_id?: string } & Record<string, unknown>) | null;
           };
+
+          // Focus mode and paused notifications: it is in the list, but nothing pops up.
+          // Attendance and overtime are never paused, missing them has consequences.
+          const urgent = /^(attendance|overtime|early_checkout)_/.test(row.type ?? '');
+          if (!urgent && notificationsPaused()) return;
 
           const url = row.action_url || (user?.role === 'admin' || user?.isTeamLead ? '/admin/work' : '/employee/work');
 
-          playNotificationSound();
+          const invite = row.type === 'huddle_started' ? readInvite(row) : null;
+          // A Jam has a sound of its own.
+          if (!invite) playNotificationSound();
 
           if (row.type === 'attendance_checkout_reminder') {
             toast({
@@ -183,16 +194,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 </ToastAction>
               ),
             });
-          } else if (row.type === 'huddle_started' && row.action_url) {
-            toast({
-              title: row.title || 'Huddle started',
-              description: row.body || 'Your teammate started a huddle.',
-              action: (
-                <ToastAction altText="Join huddle" onClick={() => navigate(row.action_url!)}>
-                  Join huddle
-                </ToastAction>
-              ),
-            });
+          } else if (invite) {
+            announceInvite(invite);
           } else if (isFocused) {
             toast({
               title: row.title || 'Notification',

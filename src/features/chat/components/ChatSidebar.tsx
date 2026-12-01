@@ -11,6 +11,7 @@ import { channelLabel, isReadOnlyDm } from '../format';
 import type { ChannelSummary } from '../types';
 import { openChatDialog } from './dialogs';
 import { PersonAvatar } from './PersonAvatar';
+import { StatusEmoji } from '../presence';
 import { SavedMessagesDialog } from './MessageToolsDialogs';
 
 export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void }) {
@@ -214,7 +215,7 @@ function ChannelRow({
     >
       {channel.kind === 'dm' ? (
         otherIds.length === 1 ? (
-          <PersonAvatar person={byId.get(otherIds[0])} className="h-5 w-5 rounded" />
+          <PersonAvatar person={byId.get(otherIds[0])} className="h-5 w-5 rounded" presence={!inactive} />
         ) : (
           <span className="flex shrink-0 items-center pl-0.5" aria-hidden="true">
             {otherIds.slice(0, 4).map((id, index) => (
@@ -237,7 +238,7 @@ function ChannelRow({
         <Hash className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
       <span className="min-w-0 flex-1 overflow-hidden">
-        <span className={cn('block truncate', unread && 'font-semibold text-foreground')}>{label}</span>
+        <span className={cn('flex min-w-0 items-center gap-1.5', unread && 'font-semibold text-foreground')}><span className="truncate">{label}</span>{channel.kind === 'dm' && otherIds.length === 1 && !inactive ? <StatusEmoji userId={otherIds[0]} className="text-[12px]" /> : null}</span>
         {activityText ? <span className="flex items-center gap-1 truncate text-[11px] text-primary"><span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" /><span className="truncate">{activityText}</span></span> : null}
       </span>
       {inactive ? <UserX className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" /> : null}

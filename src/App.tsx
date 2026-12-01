@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ComponentType } from "react";
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
@@ -12,17 +12,16 @@ import { FlowPayRoute } from "@/components/auth/FlowPayRoute";
 import { PWAInstallPrompt } from "@/components/ui/pwa-install-prompt";
 import { AppShell } from "@/components/shell/AppShell";
 import { PageSkeleton } from "@/components/shell/PageSkeleton";
+import { ChatSocketProvider } from "@/features/chat/useChatSocket";
+import { StatusProvider } from "@/features/chat/presence";
 
 // Route-level code splitting: each page loads only when visited.
 const page = <T extends Record<string, unknown>>(loader: () => Promise<T>, name: keyof T) =>
   lazy(async () => ({ default: (await loader())[name] as ComponentType }));
-const ChatSocketProvider = page(() => import('@/features/chat/useChatSocket'), 'ChatSocketProvider');
+
+const IncomingJam = page(() => import('@/features/chat/components/IncomingJam'), 'IncomingJam');
 
 function WorkspaceShell() {
-  const { pathname } = useLocation();
-  if (pathname === '/chat' || pathname.startsWith('/chat/')) {
-    return <Suspense fallback={<PageSkeleton />}><ChatSocketProvider><AppShell /></ChatSocketProvider></Suspense>;
-  }
   return <AppShell />;
 }
 
@@ -132,6 +131,9 @@ const App = () => (
         <ServiceWorkerRegistration />
         <BrowserRouter>
           <AuthProvider>
+            <ChatSocketProvider>
+            <StatusProvider>
+            <Suspense fallback={null}><IncomingJam /></Suspense>
             <Suspense fallback={<PageSkeleton />}>
               <Routes>
                 {/* Public */}
@@ -229,6 +231,8 @@ const App = () => (
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>
+            </StatusProvider>
+            </ChatSocketProvider>
           </AuthProvider>
         </BrowserRouter>
       </TooltipProvider>
