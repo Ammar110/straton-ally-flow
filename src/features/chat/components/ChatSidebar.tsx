@@ -9,6 +9,7 @@ import { activityLabel, activityPriority } from '../activity-format';
 import { useChatActivities, type ChatActivity } from '../useChatSocket';
 import { channelLabel, isReadOnlyDm } from '../format';
 import type { ChannelSummary } from '../types';
+import { ChatRowMenu } from './ChatRowMenu';
 import { openChatDialog } from './dialogs';
 import { PersonAvatar } from './PersonAvatar';
 import { SavedMessagesDialog } from './MessageToolsDialogs';
@@ -36,10 +37,11 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
   const { starred, rooms, dms } = useMemo(() => {
     const byName = (a: ChannelSummary, b: ChannelSummary) => (a.name ?? '').localeCompare(b.name ?? '');
     const byRecent = (a: ChannelSummary, b: ChannelSummary) => (b.last_message_at ?? '').localeCompare(a.last_message_at ?? '');
+    const listed = channels.filter((c) => !c.hidden);
     return {
-      starred: channels.filter((c) => c.starred).sort(byName),
-      rooms: channels.filter((c) => !c.starred && c.kind !== 'dm').sort(byName),
-      dms: channels.filter((c) => !c.starred && c.kind === 'dm').sort(byRecent),
+      starred: listed.filter((c) => c.starred).sort(byName),
+      rooms: listed.filter((c) => !c.starred && c.kind !== 'dm').sort(byName),
+      dms: listed.filter((c) => !c.starred && c.kind === 'dm').sort(byRecent),
     };
   }, [channels]);
 
@@ -71,8 +73,9 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
       {!collapsed[id] ? (
         <ul>
           {items.map((channel) => (
-            <li key={channel.id}>
+            <li key={channel.id} className="group/row relative">
               <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} activity={activityByChannel.get(channel.id)} inactive={isAdmin && isReadOnlyDm(channel, byId, user?.id)} onNavigate={onNavigate} />
+              <ChatRowMenu channel={channel} label={channelLabel(channel, byId, user?.id)} active={channel.id === activeId} />
             </li>
           ))}
         </ul>
@@ -209,6 +212,8 @@ function ChannelRow({
       className={cn(
         'flex min-h-8 min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md px-2 py-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
         active ? 'sidebar-item-active' : 'text-sidebar-foreground hover:bg-sidebar-accent/60',
+        // Room for the options button, which takes the badge's place on hover and sits beside it on touch.
+        'group-hover/row:pr-8 group-focus-within/row:pr-8 group-has-[[data-state=open]]/row:pr-8 [@media(hover:none)]:pr-10',
         channel.muted && !active && 'opacity-60',
       )}
     >

@@ -18,6 +18,7 @@ import {
   useMarkRead,
   useMyChannels,
   useSendMessage,
+  useSetChatHidden,
   useUpdateMembership,
   chatKeys,
 } from './api';
@@ -124,6 +125,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const join = useJoinChannel();
   const leave = useLeaveChannel();
   const updateMembership = useUpdateMembership();
+  const { mutate: setChatHidden } = useSetChatHidden();
   const [addOpen, setAddOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -169,7 +171,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
     }
     return [...best.values()].map((activity) => ({ activity, channel: channels?.find((candidate) => candidate.id === activity.channelId) }))
       .filter((item): item is { activity: (typeof activities)[number]; channel: ChannelSummary } =>
-        Boolean(item.channel) && (user?.accessRole === 'admin' || !isReadOnlyDm(item.channel!, byId, user?.id)));
+        Boolean(item.channel) && !item.channel!.hidden && (user?.accessRole === 'admin' || !isReadOnlyDm(item.channel!, byId, user?.id)));
   }, [activities, channels, channelId, byId, user?.id, user?.accessRole]);
 
   // Capture where the user left off once, so the "New" divider doesn't jump while reading.
@@ -200,6 +202,15 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [scheduleMarkRead]);
+
+  // Opening a chat you removed from your list puts it back. Only checked on open,
+  // so removing the chat you are looking at does not immediately undo itself.
+  const checkedHidden = useRef(false);
+  useEffect(() => {
+    if (checkedHidden.current || !summary) return;
+    checkedHidden.current = true;
+    if (summary.hidden) setChatHidden({ channelId, hidden: false });
+  }, [summary, channelId, setChatHidden]);
 
   const openThread = useCallback(
     (message: ChatMessage) => {

@@ -257,6 +257,46 @@ INSERT INTO r SELECT 'late joiner is a viewer of new messages only',
   AND NOT EXISTS (SELECT 1 FROM public.get_chat_message_viewers(:'g1') v WHERE v.user_id = :'c');
 RESET ROLE;
 
+-- ---------------------------------------------------------------- remove from list
+UPDATE public.channels SET last_message_at = now() - interval '1 minute' WHERE id = :'dm';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'b')::text, true);
+UPDATE public.channel_members SET starred = true WHERE channel_id = :'dm' AND user_id = auth.uid();
+SELECT public.set_chat_hidden(:'dm', true);
+INSERT INTO r SELECT 'removed chat is flagged hidden and stays findable', hidden AND starred
+  FROM public.get_my_channels() WHERE id = :'dm';
+INSERT INTO r SELECT 'removing keeps membership and messages',
+  public.is_channel_member(:'dm') AND EXISTS (SELECT 1 FROM public.messages WHERE channel_id = :'dm');
+INSERT INTO r SELECT 'new message to the same person reopens the same chat',
+  public.get_or_create_dm(ARRAY[current_setting('my.a')::uuid]) = :'dm'::uuid;
+DO $$ BEGIN
+  PERFORM public.set_chat_hidden(current_setting('my.general')::uuid, true);
+  INSERT INTO r VALUES ('channels cannot be removed from the list', false);
+EXCEPTION WHEN insufficient_privilege THEN INSERT INTO r VALUES ('channels cannot be removed from the list', true);
+END $$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'a')::text, true);
+INSERT INTO r SELECT 'the other person''s list is unchanged', NOT hidden FROM public.get_my_channels() WHERE id = :'dm';
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'c')::text, true);
+DO $$ BEGIN
+  PERFORM public.set_chat_hidden(current_setting('my.dm')::uuid, true);
+  INSERT INTO r VALUES ('cannot remove a chat you are not in', false);
+EXCEPTION WHEN insufficient_privilege THEN INSERT INTO r VALUES ('cannot remove a chat you are not in', true);
+END $$;
+RESET ROLE;
+INSERT INTO public.messages (channel_id, user_id, body, created_at) VALUES (:'dm', :'a', 'are you there?', clock_timestamp());
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'b')::text, true);
+INSERT INTO r SELECT 'a new message brings the chat back, star kept', NOT hidden AND starred
+  FROM public.get_my_channels() WHERE id = :'dm';
+SELECT public.set_chat_hidden(:'dm', true);
+SELECT public.set_chat_hidden(:'dm', false);
+INSERT INTO r SELECT 'undo puts the chat back', NOT hidden FROM public.get_my_channels() WHERE id = :'dm';
+RESET ROLE;
+
 -- ---------------------------------------------------------------- signed out
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
