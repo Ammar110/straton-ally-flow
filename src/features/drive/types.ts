@@ -8,10 +8,14 @@ export interface Drive {
   description: string | null;
   is_company: boolean;
   default_role: DefaultRole;
-  my_role: DriveRole;
+  my_role: DriveRole | null;
   file_count: number;
   size_bytes: number;
   updated_at: string;
+  department_id: string | null;
+  password_scope: 'open' | 'edit' | null;
+  locked: boolean;
+  unlocked_until: string | null;
 }
 
 export interface DriveFolder {
@@ -91,4 +95,12 @@ export interface DriveStatus {
   connected: boolean;
   maxFileBytes: number;
   chunkBytes: number;
+}
+
+export interface LegacyImportResult {
+  scanned: number;
+  found: number;
+  added: number;
+  alreadyImported: number;
+  truncated: boolean;
 }

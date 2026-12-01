@@ -8,8 +8,8 @@ export const DEFAULT_ROLE_LABEL: Record<DefaultRole, string> = {
 };
 export const NOTE_COLORS: NoteColor[] = ['yellow', 'blue', 'green', 'pink', 'violet'];
 
-export const canEdit = (role: DriveRole | undefined) => role === 'editor' || role === 'manager';
-export const canManage = (role: DriveRole | undefined) => role === 'manager';
+export const canEdit = (role: DriveRole | null | undefined) => role === 'editor' || role === 'manager';
+export const canManage = (role: DriveRole | null | undefined) => role === 'manager';
 
 export const driveHref = (driveId: string, folderId?: string | null) =>
   folderId ? `/drive/${driveId}/folder/${folderId}` : `/drive/${driveId}`;

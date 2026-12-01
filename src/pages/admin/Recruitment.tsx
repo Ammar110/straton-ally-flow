@@ -1,5 +1,7 @@
 import { useEffect, useState, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
+import { driveKeys } from '@/features/drive/api';
 import { usePermissions } from '@/hooks/usePermissions';
 import {
   Users,
@@ -337,6 +339,7 @@ export default function Recruitment() {
     const zones = new Set([...COMMON_TIME_ZONES, ...getSupportedTimeZones()]);
     return Array.from(zones).sort((a, b) => a.localeCompare(b));
   }, []);
+  const queryClient = useQueryClient();
   const { toast } = useToast();
 
   const getErrorMessage = (error: unknown) => {
@@ -1240,6 +1243,7 @@ export default function Recruitment() {
         toast({ title: 'Success', description: 'Department created' });
       }
       setIsDeptDialogOpen(false);
+      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
       await fetchDepartmentsOps();
       await fetchEmployees();
     } catch (e) {
@@ -1255,6 +1259,7 @@ export default function Recruitment() {
       const { error } = await supabase.from('departments').delete().eq('id', id);
       if (error) throw error;
       toast({ title: 'Success', description: 'Department deleted' });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
       await fetchDepartmentsOps();
       await fetchEmployees();
     } catch (e) {

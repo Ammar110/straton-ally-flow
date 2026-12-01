@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Building2, HardDrive, LayoutGrid, PlugZap, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { Building2, HardDrive, LayoutGrid, LockKeyhole, PlugZap, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useDrives } from '../api';
@@ -14,7 +14,7 @@ export default function DriveSidebar({ onNavigate }: { onNavigate?: () => void }
   const [newOpen, setNewOpen] = useState(false);
   const activeId = /^\/drive\/([^/]+)/.exec(pathname)?.[1];
 
-  const row = (href: string, label: string, icon: ReactNode, isActive: boolean, nested = false) => (
+  const row = (href: string, label: string, icon: ReactNode, isActive: boolean, nested = false, trailing?: ReactNode) => (
     <Link
       to={href}
       onClick={onNavigate}
@@ -27,6 +27,7 @@ export default function DriveSidebar({ onNavigate }: { onNavigate?: () => void }
     >
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
+      {trailing}
     </Link>
   );
 
@@ -63,7 +64,14 @@ export default function DriveSidebar({ onNavigate }: { onNavigate?: () => void }
             const browsing = pathname === base || pathname.startsWith(`${base}/folder/`);
             return (
               <li key={d.id}>
-                {row(base, d.name, <Icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />, browsing)}
+                {row(
+                  base,
+                  d.name,
+                  <Icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />,
+                  browsing,
+                  false,
+                  d.locked ? <LockKeyhole className="h-3 w-3 shrink-0 text-muted-foreground" aria-label="Locked" /> : null,
+                )}
                 {activeId === d.id ? (
                   <>
                     {row(`${base}/notes`, 'Notes', <StickyNote className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />, pathname === `${base}/notes`, true)}

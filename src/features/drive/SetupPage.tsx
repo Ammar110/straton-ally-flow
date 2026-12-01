@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Eye, EyeOff, Loader2, PlugZap, ShieldCheck, Zap } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eye, EyeOff, History, Loader2, PlugZap, ShieldCheck, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EmptyState, RowSkeleton } from './components/bits';
 import { errorText } from './components/dialogs';
-import { driveKeys } from './api';
+import { driveKeys, useDrives, useLegacyImport } from './api';
 import { driveFetch } from './server';
 
 type ProxyType = 'socks5' | 'mtproto';
@@ -326,9 +326,52 @@ function Notice({ children }: { children: ReactNode }) {
   );
 }
 
+function LegacyImportCard({ driveId }: { driveId: string }) {
+  const importer = useLegacyImport();
+  const result = importer.data;
+  return (
+    <section className="rounded-lg border border-border bg-card p-4">
+      <div className="flex items-start gap-3">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><History className="h-4 w-4" aria-hidden /></span>
+        <div className="min-w-0">
+          <h3 className="text-[14px] font-semibold">Files from the previous drive</h3>
+          <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
+            Flow can safely recognize old TelegramDrive documents in Saved Messages and place them in Company drive → Old drive. Running this again does not create duplicates.
+          </p>
+        </div>
+      </div>
+      {result ? (
+        <p role="status" className="mt-3 rounded-md bg-muted/60 px-3 py-2 text-[12px] text-muted-foreground">
+          {result.added > 0
+            ? `Imported ${result.added} ${result.added === 1 ? 'file' : 'files'}. ${result.alreadyImported} were already in Flow.`
+            : result.found > 0
+              ? `All ${result.found} recognized files are already in Flow.`
+              : 'No signed old-drive documents were found in this account.'}
+          {result.truncated ? ' The scan reached its safety limit; run it again after importing the old database for a complete migration.' : ''}
+        </p>
+      ) : null}
+      {importer.isError ? <p role="alert" className="mt-3 text-[12px] text-destructive">{errorText(importer.error)}</p> : null}
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <p className="text-[11px] text-muted-foreground">Folders, notes, and compressed photos still need the old <code>telegram_drive.db</code> import.</p>
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          disabled={importer.isPending}
+          onClick={() => importer.mutate(driveId, { onSuccess: (value) => value.added > 0 && toast.success(`${value.added} old drive files imported`) })}
+        >
+          {importer.isPending ? 'Checking…' : result ? 'Check again' : 'Find old files'}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 /** Where an admin connects the Telegram account that stores every file in Flow. */
 export default function SetupPage() {
   const client = useQueryClient();
+  const { data: drives = [] } = useDrives();
+  const companyDrive = drives.find((drive) => drive.is_company);
   const { data: setup, isLoading, error, refetch } = useQuery({
     queryKey: ['drive', 'setup'],
     queryFn: () => driveFetch<Setup>('/setup'),
@@ -448,7 +491,10 @@ export default function SetupPage() {
           <p className="page-subtitle">The Telegram account that stores every file uploaded in Flow.</p>
         </div>
       </div>
-      <div className="max-w-md">{body()}</div>
+      <div className="max-w-md space-y-4">
+        {body()}
+        {setup?.connected && companyDrive ? <LegacyImportCard driveId={companyDrive.id} /> : null}
+      </div>
     </div>
   );
 }

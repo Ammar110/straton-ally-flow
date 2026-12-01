@@ -1,7 +1,10 @@
 // Pure logic for importing the old TelegramDrive database. No network, no database.
+import { createHash } from 'node:crypto';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOTE_COLORS = new Set(['yellow', 'blue', 'green', 'pink', 'violet']);
+const DIRECT_UPLOAD = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})_(.+)$/i;
+const CHUNKED_UPLOAD = /^chunked_[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/i;
 
 /** A name the new drive accepts, as close to the original as possible. */
 export function cleanName(name) {
@@ -119,4 +122,35 @@ export function checkFile(file, found) {
   if (found.location.compressedPhoto) return { ok: true, size: found.location.size, mime_type: 'image/jpeg', compressed: true };
   if (found.location.size !== file.size) return { ok: false, reason: `size differs: ${file.size} recorded, ${found.location.size} in Telegram` };
   return { ok: true, size: file.size, mime_type: file.mime_type, compressed: false };
+}
+
+function legacyId(messageId) {
+  const bytes = createHash('sha256').update(`telegram-drive:${messageId}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * Recognizes files uploaded by zubbicodes/TelegramDrive without its SQLite DB.
+ * Its temporary document name is a strong signature; a caption alone is not,
+ * so personal Saved Messages and compressed photos are deliberately ignored.
+ */
+export function legacyFileFromMessage(message) {
+  const caption = String(message?.caption ?? '').trim();
+  const storedName = String(message?.storedName ?? '');
+  const direct = DIRECT_UPLOAD.exec(storedName);
+  const signed = (direct && direct[2] === caption) || (CHUNKED_UPLOAD.test(storedName) && caption.length > 0);
+  if (!signed || !Number.isSafeInteger(message?.messageId) || message.messageId < 1 || Number(message?.size) < 1) return null;
+  return {
+    id: legacyId(message.messageId),
+    folder_id: null,
+    name: cleanName(caption),
+    size: Number(message.size),
+    mime_type: message.mimeType || null,
+    uploaded_by: 'Old drive',
+    created_at: parseOldDate(message.createdAt),
+    message_id: message.messageId,
+  };
 }

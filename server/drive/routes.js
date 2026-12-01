@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { CHUNK_BYTES, TELEGRAM_PART_BYTES } from './config.js';
-import { cipherAt, newFileKey, randomInt64, sha256Hex, signTicket, unwrapFileKey, verifyTicket, wrapFileKey } from './crypto.js';
+import { cipherAt, hashDrivePassword, newFileKey, randomInt64, sha256Hex, signTicket, unwrapFileKey, verifyDrivePassword, verifyTicket, wrapFileKey } from './crypto.js';
 import { PartsLostError } from './errors.js';
 import { contentDisposition, createByteCache, createQueue, createRateLimiter, createSlots, inlineType, parseRange } from './http.js';
+import { legacyFileFromMessage } from './import-plan.js';
+import { purgeOnce } from './purge.js';
 import { StoreError } from './store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -74,7 +76,7 @@ export function commonHeaders(allowedOrigins = []) {
       res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Range');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
         res.setHeader('Access-Control-Max-Age', '600');
         return res.sendStatus(204);
       }
@@ -119,6 +121,7 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
   const imageLoads = new Map();
   const publicImageLimit = createRateLimiter({ limit: 3000, windowMs: 10 * 60_000 });
   const shareLimit = createRateLimiter({ limit: 120, windowMs: 10 * 60_000 });
+  const legacyImportLimit = createRateLimiter({ limit: 5, windowMs: 15 * 60_000 });
   /** Uploads being worked on right now: one request at a time per upload. */
   const busy = new Set();
 
@@ -168,6 +171,74 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
     if (!admin) throw new HttpError(403, 'Only admins can see this.');
     await telegram.ready().catch(() => {});
     res.json(telegram.status());
+  }));
+
+  // -------------------------------------------------------- department security
+  router.post('/drives/:id/password', signedIn, json, wrap(async (req, res) => {
+    const id = requireUuid(req.params.id, 'Drive');
+    const { password, scope } = req.body ?? {};
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      throw new HttpError(400, 'Use a password between 8 and 128 characters.');
+    }
+    if (scope !== 'open' && scope !== 'edit') throw new HttpError(400, 'Choose whether the password protects opening or editing.');
+    const hash = await hashDrivePassword(password);
+    await store.rpc('drive_server_set_password', { _user_id: req.userId, _drive_id: id, _hash: hash, _scope: scope });
+    res.json({ scope });
+  }));
+
+  router.delete('/drives/:id/password', signedIn, wrap(async (req, res) => {
+    const id = requireUuid(req.params.id, 'Drive');
+    await store.rpc('drive_server_set_password', { _user_id: req.userId, _drive_id: id, _hash: null, _scope: null });
+    res.json({ removed: true });
+  }));
+
+  router.post('/drives/:id/unlock', signedIn, json, wrap(async (req, res) => {
+    const id = requireUuid(req.params.id, 'Drive');
+    const password = req.body?.password;
+    if (typeof password !== 'string' || password.length > 128) throw new HttpError(400, 'Enter the drive password.');
+    const stored = await store.rpc('drive_server_begin_unlock', { _user_id: req.userId, _drive_id: id });
+    if (stored === 'too many') throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
+    if (!stored) throw new HttpError(404, 'This drive is not locked, or you no longer have access.');
+    if (!(await verifyDrivePassword(password, stored))) throw new HttpError(401, 'That password is not correct.');
+    const until = await store.rpc('drive_server_unlock', { _user_id: req.userId, _drive_id: id, _hash: stored });
+    if (!until) throw new HttpError(409, 'The password changed. Try the new password.');
+    res.json({ unlockedUntil: until });
+  }));
+
+  router.post('/drives/:id/empty-trash', signedIn, wrap(async (req, res) => {
+    const id = requireUuid(req.params.id, 'Drive');
+    const queued = await store.rpc('drive_server_empty_trash', { _user_id: req.userId, _drive_id: id });
+    const removed = queued > 0 ? await purgeOnce({ config, telegram, store, log }) : 0;
+    res.json({ queued, removed });
+  }));
+
+  // -------------------------------------------------------- old drive recovery
+  router.post('/legacy-import', signedIn, json, wrap(async (req, res) => {
+    if (!legacyImportLimit(req.userId)) throw new HttpError(429, 'Please wait before checking Saved Messages again.');
+    const driveId = requireUuid(req.body?.driveId, 'Drive');
+    // Authorize the admin before Telegram history is read; only create the import folder if new files are found.
+    const admin = await store.rpc('has_role', { _user_id: req.userId, _role: 'admin' });
+    if (!admin) throw new HttpError(403, 'Only admins can import the old drive.');
+    const scan = await telegram.legacyDocuments();
+    const signed = scan.messages.map(legacyFileFromMessage).filter(Boolean);
+    const known = new Set();
+    for (let i = 0; i < signed.length; i += 500) {
+      const ids = signed.slice(i, i + 500).map((f) => f.message_id);
+      for (const id of (await store.rpc('drive_server_import_known', { _ids: ids })) ?? []) known.add(Number(id));
+    }
+    const files = signed.filter((f) => !known.has(f.message_id));
+    let added = 0;
+    if (files.length > 0) {
+      const root = await store.rpc('drive_server_import_root', { _user_id: req.userId, _drive_id: driveId });
+      for (let i = 0; i < files.length; i += 30) {
+        const result = await store.rpc('drive_server_import', {
+          _user_id: req.userId, _drive_id: driveId, _root: root,
+          _folders: [], _files: files.slice(i, i + 30), _notes: [],
+        });
+        added += Number(result?.added ?? 0);
+      }
+    }
+    res.json({ scanned: scan.scanned, found: signed.length, added, alreadyImported: signed.length - files.length, truncated: scan.truncated });
   }));
 
   // ---------------------------------------------------------------- uploads
