@@ -26,8 +26,9 @@ import { activityLabel, activityPriority } from './activity-format';
 import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
 import { useChatActivities, useChatSocket, useTypingRoom } from './useChatSocket';
-import { Composer } from './components/Composer';
+import { Composer, type ComposerHandle } from './components/Composer';
 import { AddMembersDialog, ChatDialogsHost, openChatDialog } from './components/dialogs';
+import { FileDropOverlay, useFileDropZone } from './components/FileDropOverlay';
 import { MessageList } from './components/MessageList';
 import { PersonAvatar } from './components/PersonAvatar';
 import { ThreadPane } from './components/ThreadPane';
@@ -134,9 +135,14 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
   const huddleStatus = useHuddleStatus(channelId, isMember);
   const driveStatus = useDriveStatus();
+  const composerRef = useRef<ComposerHandle>(null);
   const invitedRoomSid = searchParams.get('huddle') === 'join' ? searchParams.get('room') : null;
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && dmMembersReady && !inactiveDm && (meta?.posting_policy !== 'managers' || isPrivileged);
+  const dropZone = useFileDropZone({
+    enabled: activeTab === 'messages' && canPost,
+    onDropFiles: (dropped) => composerRef.current?.addFiles(dropped),
+  });
   const isOwner = summary?.role === 'owner' || user?.accessRole === 'admin';
   const typing = useTypingRoom(socket, channelId, null, user?.id, isMember);
 
@@ -230,7 +236,8 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
 
   return (
     <div className="flex h-full min-h-0">
-      <section className="flex min-w-0 flex-1 flex-col" aria-label={title}>
+      <section className="relative flex min-w-0 flex-1 flex-col" aria-label={title} {...dropZone.dropProps}>
+        <FileDropOverlay visible={dropZone.dragging} target={`${prefix}${title}`} maxFileBytes={driveStatus.data?.maxFileBytes} />
         {/* channel header */}
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
           {isDm ? (
@@ -390,6 +397,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           {isMember && dmMembersReady && !inactiveDm ? <TypingIndicator activities={typing.activities} byId={byId} /> : null}
           {canPost ? (
             <Composer
+              ref={composerRef}
               key={channelId}
               channelId={channelId}
               people={people}
