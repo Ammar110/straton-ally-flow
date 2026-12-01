@@ -10,7 +10,8 @@ import {
 } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
-import { uploadAttachments, useAttachmentLink, type AttachmentLink } from '@/features/drive/attachments';
+import { useAttachmentLink, type AttachmentLink } from '@/features/drive/attachments';
+import { uploadChatFile } from './uploadChatFile';
 import type { ChannelSummary, ChatMessage, DirectoryPerson, SearchHit } from './types';
 
 // The generated types don't know the chat tables until they are regenerated
@@ -32,6 +33,7 @@ export const chatKeys = {
   messages: (channelId: string) => ['chat', 'messages', channelId] as const,
   thread: (parentId: string) => ['chat', 'thread', parentId] as const,
   search: (q: string) => ['chat', 'search', q] as const,
+  scheduled: (channelId: string, parentId?: string | null) => ['chat', 'scheduled', channelId, parentId ?? null] as const,
 };
 
 function unwrap<T>(result: { data: T | null; error: { message: string } | null }): T {
@@ -55,9 +57,10 @@ export function useDirectory() {
   return { ...query, people: query.data ?? [], byId };
 }
 
-export function useMyChannels() {
+export function useMyChannels(enabled = true) {
   return useQuery({
     queryKey: chatKeys.channels(),
+    enabled,
     staleTime: 15_000,
     queryFn: async () => unwrap<ChannelSummary[]>(await db.rpc('get_my_channels')) ?? [],
   });
@@ -120,12 +123,28 @@ export function useThread(parentId: string | undefined) {
   return useQuery({
     queryKey: chatKeys.thread(parentId ?? ''),
     enabled: Boolean(parentId),
-    queryFn: async () => {
-      const [parent, replies] = await Promise.all([
-        db.from('messages').select(MESSAGE_COLUMNS).eq('id', parentId).maybeSingle(),
-        db.from('messages').select(MESSAGE_COLUMNS).eq('parent_id', parentId).order('created_at', { ascending: true }).limit(500),
-      ]);
-      return { parent: unwrap<ChatMessage | null>(parent), replies: unwrap<ChatMessage[]>(replies) ?? [] };
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      signal.addEventListener('abort', onAbort, { once: true });
+      let timeout: ReturnType<typeof setTimeout>;
+      const timeoutResult = new Promise<never>((_resolve, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(new Error('The thread request timed out'));
+        }, 12_000);
+      });
+      try {
+        const [parent, replies] = await Promise.race([Promise.all([
+          db.from('messages').select(MESSAGE_COLUMNS).eq('id', parentId).maybeSingle().abortSignal(controller.signal),
+          db.from('messages').select(MESSAGE_COLUMNS).eq('parent_id', parentId).order('created_at', { ascending: true }).limit(500).abortSignal(controller.signal),
+        ]), timeoutResult]);
+        return { parent: unwrap<ChatMessage | null>(parent), replies: unwrap<ChatMessage[]>(replies) ?? [] };
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', onAbort);
+      }
     },
   });
 }
@@ -210,6 +229,68 @@ export interface SendInput {
   mentions: string[];
   parentId?: string | null;
   files?: File[];
+  onUploadProgress?: (fileName: string, percent: number) => void;
+}
+
+export interface ScheduledChatMessage {
+  id: string;
+  channel_id: string;
+  parent_id: string | null;
+  body: string;
+  send_at: string;
+  status: 'pending' | 'sent' | 'failed';
+  last_error: string | null;
+}
+
+export function useScheduledMessages(channelId?: string, parentId?: string | null) {
+  return useQuery({
+    queryKey: chatKeys.scheduled(channelId ?? '', parentId),
+    enabled: Boolean(channelId),
+    queryFn: async () => {
+      let query = db.from('scheduled_chat_messages')
+        .select('id, channel_id, parent_id, body, send_at, status, last_error')
+        .eq('channel_id', channelId)
+        .in('status', ['pending', 'failed'])
+        .order('send_at', { ascending: true });
+      query = parentId ? query.eq('parent_id', parentId) : query.is('parent_id', null);
+      return unwrap<ScheduledChatMessage[]>(await query) ?? [];
+    },
+  });
+}
+
+export function useScheduleMessage() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  return useMutation({
+    mutationFn: async (input: { channelId: string; parentId?: string | null; body: string; mentions: string[]; sendAt: string }) => {
+      if (!user) throw new Error('Sign in to schedule a message');
+      return unwrap<ScheduledChatMessage>(await db.from('scheduled_chat_messages').insert({
+        channel_id: input.channelId,
+        parent_id: input.parentId ?? null,
+        user_id: user.id,
+        body: input.body,
+        mentions: input.mentions,
+        send_at: input.sendAt,
+      }).select('id, channel_id, parent_id, body, send_at, status, last_error').single());
+    },
+    onSuccess: (message) => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.scheduled(message.channel_id, message.parent_id) });
+    },
+  });
+}
+
+export function useCancelScheduledMessage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (message: ScheduledChatMessage) => {
+      const deleted = unwrap<{ id: string }[]>(await db.from('scheduled_chat_messages').delete().eq('id', message.id).select('id'));
+      if (!deleted?.length) throw new Error('This message has already been sent or canceled');
+      return message;
+    },
+    onSuccess: (message) => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.scheduled(message.channel_id, message.parent_id) });
+    },
+  });
 }
 
 export const ASSISTANT_MENTION = /(^|\s)@assistant\b/i;
@@ -231,60 +312,54 @@ async function askAssistant(messageId: string) {
   }
 }
 
-async function uploadWithProgress(files: File[], channelId: string) {
-  const what = files.length === 1 ? files[0].name : `${files.length} files`;
-  const id = toast.loading(`Uploading ${what}…`);
-  try {
-    return await uploadAttachments(files, { kind: 'chat', scopeId: channelId }, (f) =>
-      toast.loading(`Uploading ${what}… ${Math.round(f * 100)}%`, { id }),
-    );
-  } finally {
-    toast.dismiss(id);
-  }
-}
-
 export function useSendMessage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
   return useMutation({
-    mutationFn: async ({ channelId, body, mentions, parentId, files = [] }: SendInput) => {
-      // Files first: if one can't be stored, nothing is posted and the composer keeps everything.
-      const uploaded = files.length > 0 ? await uploadWithProgress(files, channelId) : [];
+    mutationFn: async ({ channelId, body, mentions, parentId, files = [], onUploadProgress }: SendInput) => {
+      let inserted: ChatMessage | null = null;
+      try {
+        // Files first: if one can't be stored, nothing is posted and the composer keeps everything.
+        // Stored files that end up unused are removed by the server.
+        const rows = [];
+        for (const file of files) {
+          onUploadProgress?.(file.name, 0);
+          const path = await uploadChatFile(channelId, file, (percent) => onUploadProgress?.(file.name, percent));
+          rows.push({
+            channel_id: channelId,
+            uploader_id: user!.id,
+            storage_path: path,
+            file_name: file.name,
+            mime_type: file.type || null,
+            size_bytes: file.size,
+          });
+        }
 
-      const inserted = unwrap<ChatMessage>(
-        await db
-          .from('messages')
-          .insert({
+        inserted = unwrap<ChatMessage>(
+          await db.from('messages').insert({
             channel_id: channelId,
             user_id: user!.id,
             body,
             mentions,
             parent_id: parentId ?? null,
-            metadata: uploaded.length > 0 ? { attachment_count: uploaded.length } : {},
-          })
-          .select(MESSAGE_COLUMNS)
-          .single(),
-      );
+            metadata: files.length > 0 ? { attachment_count: files.length } : {},
+          }).select(MESSAGE_COLUMNS).single(),
+        );
 
-      if (uploaded.length > 0) {
-        const rows = uploaded.map(({ file, path }) => ({
-          message_id: inserted.id,
-          channel_id: channelId,
-          uploader_id: user!.id,
-          storage_path: path,
-          file_name: file.name,
-          mime_type: file.type || null,
-          size_bytes: file.size,
-        }));
-        const attachments = await db.from('message_attachments').insert(rows).select('id, file_name, mime_type, size_bytes, storage_path');
-        if (attachments.error) {
-          // Take the message back, so sending again doesn't post it twice.
-          await db.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', inserted.id);
+        if (rows.length > 0) {
+          const attachments = unwrap<ChatMessage['message_attachments']>(
+            await db.from('message_attachments').insert(rows.map((row) => ({ ...row, message_id: inserted!.id })))
+              .select('id, file_name, mime_type, size_bytes, storage_path'),
+          );
+          inserted.message_attachments = attachments ?? [];
         }
-        inserted.message_attachments = unwrap<ChatMessage['message_attachments']>(attachments) ?? [];
+        return inserted;
+      } catch (error) {
+        // Take the message back, so sending again doesn't post it twice.
+        if (inserted) await db.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', inserted.id);
+        throw error;
       }
-      return inserted;
     },
     onMutate: ({ channelId, body, mentions, parentId }) => {
       if (!user) return;

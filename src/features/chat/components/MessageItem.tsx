@@ -1,5 +1,5 @@
 import { forwardRef, memo, useState, type ComponentProps } from 'react';
-import { Check, FileText, Link2, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2 } from 'lucide-react';
+import { Check, FileText, Link2, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2, UserRoundPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -13,6 +13,8 @@ import { formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '..
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
+import { extractPreviewUrls } from '../link-preview';
+import { LinkPreviewCard } from './LinkPreviewCard';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -33,7 +35,7 @@ export const MessageItem = memo(function MessageItem({
   onOpenThread,
   highlighted,
 }: MessageItemProps) {
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const editMessage = useEditMessage();
@@ -42,10 +44,11 @@ export const MessageItem = memo(function MessageItem({
 
   const author = message.user_id ? byId.get(message.user_id) : undefined;
   const isAssistant = message.author_kind === 'assistant';
-  const authorName = isAssistant ? 'Assistant' : author?.full_name ?? 'Former member';
+  const authorName = isAssistant ? 'Assistant' : message.author_kind === 'system' ? 'Workflow' : author?.full_name ?? 'Former member';
   const mine = message.user_id === user?.id;
   const isAdmin = user?.accessRole === 'admin';
   const deleted = Boolean(message.deleted_at);
+  const isFlowJoin = message.author_kind === 'system' && message.metadata?.event === 'user_joined_flow';
 
   const reactionGroups = groupReactions(message.reactions, user?.id);
 
@@ -60,6 +63,25 @@ export const MessageItem = memo(function MessageItem({
     await navigator.clipboard.writeText(url);
     toast.success('Link copied');
   };
+
+  if (isFlowJoin) {
+    const savedName = message.metadata.subject_name;
+    const name = author?.full_name ?? (typeof savedName === 'string' ? savedName : 'A teammate');
+    return (
+      <div id={`m-${message.id}`} role="note" className="mx-4 my-2 flex items-center gap-3 rounded-lg border border-primary/15 bg-primary/[0.04] px-3 py-2.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <UserRoundPlus className="h-[18px] w-[18px]" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] text-foreground"><span className="font-semibold">{name}</span> joined Flow</p>
+          <p className="text-[11px] text-muted-foreground">You can message each other here.</p>
+        </div>
+        <time className="shrink-0 self-start text-[11px] text-muted-foreground" dateTime={message.created_at}>
+          {timeLabel(message.created_at)}
+        </time>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -120,6 +142,8 @@ export const MessageItem = memo(function MessageItem({
             {message.edited_at ? <span className="ml-1 text-[11px] text-muted-foreground">(edited)</span> : null}
           </div>
         )}
+
+        {!deleted ? extractPreviewUrls(message.body).map((url) => <LinkPreviewCard key={url} url={url} token={session?.access_token} />) : null}
 
         {isAssistant && !deleted ? <ProposedTasks message={message} canCreate={message.metadata?.requested_by === user?.id} /> : null}
 
@@ -283,6 +307,22 @@ function AttachmentView({ file }: { file: Attachment }) {
           <div className="h-32 w-48 animate-pulse" />
         )}
       </a>
+    );
+  }
+  if (file.mime_type?.startsWith('audio/') && !broken && !unavailable) {
+    return (
+      <div className="max-w-full rounded-md border border-border bg-card p-2">
+        <p className="mb-1 truncate text-[11px] text-muted-foreground">{file.file_name}</p>
+        <audio controls preload="metadata" src={url} onError={() => setBroken(true)} className="h-9 max-w-full" aria-label={`Voice clip: ${file.file_name}`} />
+      </div>
+    );
+  }
+  if (file.mime_type?.startsWith('video/') && !broken && !unavailable) {
+    return (
+      <div className="max-w-full overflow-hidden rounded-md border border-border bg-card">
+        <video controls preload="metadata" src={url} onError={() => setBroken(true)} className="max-h-72 max-w-full" aria-label={`Video clip: ${file.file_name}`} />
+        <p className="truncate px-2 py-1 text-[11px] text-muted-foreground">{file.file_name}</p>
+      </div>
     );
   }
   return (

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Link2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, Users } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -22,13 +22,20 @@ import {
   chatKeys,
 } from './api';
 import { channelLabel } from './format';
+import { activityLabel, activityPriority } from './activity-format';
 import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
+import { useChatActivities, useChatSocket, useTypingRoom } from './useChatSocket';
 import { Composer } from './components/Composer';
 import { AddMembersDialog, ChatDialogsHost, openChatDialog } from './components/dialogs';
 import { MessageList } from './components/MessageList';
 import { PersonAvatar } from './components/PersonAvatar';
 import { ThreadPane } from './components/ThreadPane';
+import { TypingIndicator } from './components/TypingIndicator';
+import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
+import { useHuddleStatus, type HuddleTarget } from './huddle-api';
+
+const HuddleSession = lazy(() => import('./Huddle').then((module) => ({ default: module.HuddleSession })));
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -36,6 +43,7 @@ const db = supabase as any;
 export default function ChatPage() {
   useChatRealtime();
   const { channelId } = useParams();
+  const [huddle, setHuddle] = useState<HuddleTarget | null>(null);
   const { data: channels, isLoading } = useMyChannels();
   const joiningDefaults = useEnsureDefaultChannels(channels);
 
@@ -57,7 +65,8 @@ export default function ChatPage() {
   return (
     <>
       <ChatDialogsHost />
-      <ChannelView key={channelId} channelId={channelId} />
+      <ChannelView key={channelId} channelId={channelId} onStartHuddle={setHuddle} />
+      {huddle ? <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center gap-2 bg-background/90 text-sm text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin text-primary" />Opening huddle…</div>}><HuddleSession key={huddle.channelId} target={huddle} onLeave={() => setHuddle(null)} /></Suspense> : null}
     </>
   );
 }
@@ -91,12 +100,15 @@ function useEnsureDefaultChannels(channels: ChannelSummary[] | undefined) {
   return state === 'running';
 }
 
-function ChannelView({ channelId }: { channelId: string }) {
+function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartHuddle: (target: HuddleTarget) => void }) {
   const { user } = useAuth();
+  const socket = useChatSocket();
+  const activities = useChatActivities();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const threadId = searchParams.get('thread') ?? undefined;
+  const [selectedThreadParent, setSelectedThreadParent] = useState<ChatMessage | null>(null);
   const highlightId = location.hash.startsWith('#m-') ? location.hash.slice(3) : undefined;
 
   const { data: channels } = useMyChannels();
@@ -110,14 +122,38 @@ function ChannelView({ channelId }: { channelId: string }) {
   const leave = useLeaveChannel();
   const updateMembership = useUpdateMembership();
   const [addOpen, setAddOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState('messages');
 
   const meta = summary ?? channelQuery.data;
   const isMember = Boolean(summary);
+  const huddleStatus = useHuddleStatus(channelId, isMember);
+  const invitedRoomSid = searchParams.get('huddle') === 'join' ? searchParams.get('room') : null;
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && (meta?.posting_policy !== 'managers' || isPrivileged);
   const isOwner = summary?.role === 'owner' || user?.accessRole === 'admin';
+  const typing = useTypingRoom(socket, channelId, null, user?.id, isMember);
 
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
+  useEffect(() => {
+    if (!invitedRoomSid || !isMember || !meta) return;
+    onStartHuddle({ channelId, title: channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id), expectedRoomSid: invitedRoomSid });
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete('huddle');
+      next.delete('room');
+      return next;
+    }, { replace: true });
+  }, [invitedRoomSid, isMember, meta, channelId, summary?.dm_user_ids, memberIds, byId, user?.id, onStartHuddle, setSearchParams]);
+  const otherActivity = useMemo(() => {
+    const best = new Map<string, (typeof activities)[number]>();
+    for (const activity of activities) {
+      if (activity.channelId === channelId) continue;
+      const current = best.get(activity.channelId);
+      if (!current || activityPriority(activity.kind) > activityPriority(current.kind)) best.set(activity.channelId, activity);
+    }
+    return [...best.values()].map((activity) => ({ activity, channel: channels?.find((candidate) => candidate.id === activity.channelId) }))
+      .filter((item): item is { activity: (typeof activities)[number]; channel: ChannelSummary } => Boolean(item.channel));
+  }, [activities, channels, channelId]);
 
   // Capture where the user left off once, so the "New" divider doesn't jump while reading.
   const [lastReadAt, setLastReadAt] = useState<string | null | undefined>(undefined);
@@ -149,10 +185,20 @@ function ChannelView({ channelId }: { channelId: string }) {
   }, [scheduleMarkRead]);
 
   const openThread = useCallback(
-    (message: ChatMessage) => setSearchParams((p) => (p.set('thread', message.id), p)),
+    (message: ChatMessage) => {
+      setSelectedThreadParent(message);
+      setSearchParams((p) => (p.set('thread', message.id), p));
+    },
     [setSearchParams],
   );
   const closeThread = useCallback(() => setSearchParams((p) => (p.delete('thread'), p)), [setSearchParams]);
+  const selectTab = useCallback((tab: string) => {
+    setActiveTab(tab);
+    if (tab !== 'messages') closeThread();
+  }, [closeThread]);
+  useEffect(() => {
+    if (location.hash.startsWith('#m-') || threadId) setActiveTab('messages');
+  }, [location.hash, threadId]);
 
   if (!meta) {
     if (channelQuery.isLoading || !channels) return <div className="h-full" />;
@@ -204,6 +250,13 @@ function ChannelView({ channelId }: { channelId: string }) {
           ) : null}
 
           <div className="ml-auto flex items-center gap-0.5">
+            {isMember ? (
+              <button type="button" onClick={() => onStartHuddle({ channelId, title, expectedRoomSid: huddleStatus.data?.roomSid ?? undefined, announceOnConnect: !huddleStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition', huddleStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'bg-muted text-foreground hover:bg-muted/70')} aria-label={huddleStatus.data?.active ? `Join huddle, ${huddleStatus.data.participants} people inside` : 'Start huddle'}>
+                <Headphones className="h-4 w-4" />
+                <span className="hidden sm:inline">{huddleStatus.data?.active ? 'Join huddle' : 'Huddle'}</span>
+                {huddleStatus.data?.active ? <span className="rounded-md bg-emerald-500/15 px-1.5 tabular-nums">{huddleStatus.data.participants}</span> : null}
+              </button>
+            ) : null}
             {!isDm ? (
               <Popover>
                 <PopoverTrigger asChild>
@@ -296,7 +349,21 @@ function ChannelView({ channelId }: { channelId: string }) {
           </div>
         </div>
 
-        <MessageList
+        <ChannelResourceBar channelId={channelId} active={activeTab} onActiveChange={selectTab} canEdit={isMember} />
+
+        {otherActivity.length > 0 ? (
+          <div className="flex gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5" aria-label="Activity in other chats">
+            {otherActivity.map(({ activity, channel }) => (
+              <Link key={channel.id} to={`/chat/${channel.id}`} className="inline-flex max-w-[280px] shrink-0 items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-[11px] text-primary hover:bg-primary/10">
+                <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
+                <span className="max-w-28 truncate font-semibold">{channelLabel(channel, byId, user?.id)}</span>
+                <span className="truncate text-foreground/70">{activity.parentId ? 'Thread · ' : ''}{activityLabel(activity, byId)}{activity.kind === 'typing' ? '…' : ''}</span>
+              </Link>
+            ))}
+          </div>
+        ) : null}
+
+        {activeTab === 'messages' ? <><MessageList
           channelId={channelId}
           channelTitle={`${prefix}${title}`}
           intro={intro}
@@ -309,12 +376,19 @@ function ChannelView({ channelId }: { channelId: string }) {
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
+          {isMember ? <TypingIndicator activities={typing.activities} byId={byId} /> : null}
           {canPost ? (
             <Composer
               key={channelId}
+              channelId={channelId}
               people={people}
               placeholder={`Message ${prefix}${title}`}
-              onSubmit={({ body, mentions, files }) => send.mutateAsync({ channelId, body, mentions, files })}
+              onTypingChange={typing.notifyTyping}
+              onRecordingChange={typing.notifyRecording}
+              onSubmit={async ({ body, mentions, files, onUploadProgress }) => {
+                const message = await send.mutateAsync({ channelId, body, mentions, files, onUploadProgress });
+                if (socket?.connected) socket.emit('chat:message:sent', { channelId, parentId: null, messageId: message.id });
+              }}
             />
           ) : !isMember ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3">
@@ -335,11 +409,14 @@ function ChannelView({ channelId }: { channelId: string }) {
             </p>
           )}
         </div>
+        </> : <ChannelResourceView channelId={channelId} active={activeTab} canEdit={isMember} byId={byId} members={memberIds} />}
       </section>
 
-      {threadId ? (
+      {activeTab === 'messages' && threadId ? (
         <ThreadPane
+          socket={socket}
           parentId={threadId}
+          initialParent={selectedThreadParent?.id === threadId ? selectedThreadParent : undefined}
           channelTitle={`${prefix}${title}`}
           byId={byId}
           people={people}

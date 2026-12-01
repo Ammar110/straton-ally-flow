@@ -174,7 +174,7 @@ export async function uploadFlowPayCompanyLogo(file: File, companyName: string) 
   const named = new File([file], `${companyName.trim() || "company"} logo${extension}`, { type: file.type });
   const id = await uploadAttachment(named, { kind: "logo", scopeId: data.user.id });
   // Absolute, because invoices can be opened on a company's own payment domain.
-  return `${window.location.origin}${publicFileUrl(id)}`;
+  return new URL(publicFileUrl(id), window.location.origin).toString();
 }
 
 export async function canAccessFlowPay(userId: string | undefined | null) {

@@ -1,0 +1,241 @@
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import { io, type Socket } from 'socket.io-client';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '@/hooks/useAuth';
+import { chatKeys, useMyChannels } from './api';
+
+type ActivityKind = 'typing' | 'audio' | 'video';
+
+interface RoomEvent {
+  channelId: string;
+  parentId: string | null;
+}
+
+export interface ChatActivity extends RoomEvent {
+  userId: string;
+  sessionId: string;
+  kind: ActivityKind;
+  active: boolean;
+}
+
+interface LegacyTypingEvent extends RoomEvent {
+  userId: string;
+  sessionId: string;
+  typing: boolean;
+}
+
+interface MessageEvent extends RoomEvent {
+  messageId: string;
+}
+
+interface ActiveActivity extends ChatActivity {
+  expiresAt: number;
+}
+
+const TYPING_IDLE_MS = 2_500;
+const TYPING_REPEAT_MS = 1_500;
+const ACTIVITY_STALE_MS = 9_000;
+const RECORDING_HEARTBEAT_MS = 3_000;
+const ChatSocketContext = createContext<{ socket: Socket | null; activities: ActiveActivity[] }>({ socket: null, activities: [] });
+
+/** Shared connection and activity feed for the chat sidebar and open conversation. */
+export function ChatSocketProvider({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  const chatOpen = pathname === '/chat' || pathname.startsWith('/chat/');
+  const { session, user } = useAuth();
+  const { data: channels } = useMyChannels(chatOpen && Boolean(user));
+  const queryClient = useQueryClient();
+  const [connectionState, setConnectionState] = useState<{ token: string; socket: Socket } | null>(null);
+  const [activityMap, setActivityMap] = useState<Map<string, ActiveActivity>>(() => new Map());
+  const token = session?.access_token;
+
+  useEffect(() => {
+    if (!chatOpen || !token) return;
+    const url = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim() || window.location.origin;
+    const connection = io(url, {
+      auth: { token },
+      transports: ['websocket'],
+      autoConnect: false,
+      reconnectionDelay: 1_000,
+      reconnectionDelayMax: 5_000,
+    });
+    const onMessage = (message: MessageEvent) => {
+      if (!message?.channelId || !message.messageId) return;
+      void queryClient.invalidateQueries({ queryKey: chatKeys.messages(message.channelId) });
+      if (message.parentId) void queryClient.invalidateQueries({ queryKey: chatKeys.thread(message.parentId) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.channels() });
+    };
+    const onActivity = (event: ChatActivity) => {
+      if (!event?.channelId || !event.sessionId || !event.userId || !['typing', 'audio', 'video'].includes(event.kind) || event.userId === user?.id) return;
+      const key = `${event.channelId}:${event.parentId ?? '-'}:${event.sessionId}`;
+      setActivityMap((current) => {
+        const next = new Map(current);
+        if (event.active) next.set(key, { ...event, expiresAt: Date.now() + ACTIVITY_STALE_MS });
+        else next.delete(key);
+        return next;
+      });
+    };
+    const onLegacyTyping = (event: LegacyTypingEvent) => {
+      if (typeof event?.typing === 'boolean') onActivity({ ...event, kind: 'typing', active: event.typing });
+    };
+    const onDisconnect = () => setActivityMap(new Map());
+    connection.on('chat:message', onMessage);
+    connection.on('chat:activity', onActivity);
+    connection.on('chat:typing', onLegacyTyping);
+    connection.on('disconnect', onDisconnect);
+    setConnectionState({ token, socket: connection });
+    connection.connect();
+    return () => {
+      connection.off('chat:message', onMessage);
+      connection.off('chat:activity', onActivity);
+      connection.off('chat:typing', onLegacyTyping);
+      connection.off('disconnect', onDisconnect);
+      connection.disconnect();
+      setActivityMap(new Map());
+    };
+  }, [chatOpen, token, queryClient, user?.id]);
+
+  const socket = chatOpen && connectionState?.token === token ? connectionState.socket : null;
+  const channelIds = (channels ?? []).map((channel) => channel.id).sort().join(',');
+
+  useEffect(() => {
+    if (!socket || !channelIds) return;
+    const ids = channelIds.split(',');
+    const join = () => ids.forEach((channelId) => socket.emit('chat:join', { channelId, parentId: null }));
+    socket.on('connect', join);
+    if (socket.connected) join();
+    return () => {
+      socket.off('connect', join);
+      ids.forEach((channelId) => socket.emit('chat:leave', { channelId, parentId: null }));
+    };
+  }, [socket, channelIds]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setActivityMap((current) => {
+      if (![...current.values()].some((entry) => entry.expiresAt <= Date.now())) return current;
+      return new Map([...current].filter(([, entry]) => entry.expiresAt > Date.now()));
+    }), 1_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return createElement(ChatSocketContext.Provider, {
+    value: { socket, activities: chatOpen ? [...activityMap.values()] : [] },
+  }, children);
+}
+
+export function useChatSocket() {
+  return useContext(ChatSocketContext).socket;
+}
+
+export function useChatActivities() {
+  return useContext(ChatSocketContext).activities;
+}
+
+/** Channel rooms are watched by the provider; a thread joins its own room while open. */
+export function useTypingRoom(socket: Socket | null, channelId: string, parentId: string | null, myUserId?: string, enabled = true) {
+  const [activities, setActivities] = useState<Map<string, ActiveActivity>>(() => new Map());
+  const joined = useRef(false);
+  const typingActive = useRef(false);
+  const lastSent = useRef(0);
+  const idleTimer = useRef<ReturnType<typeof setTimeout>>();
+  const recordingTimer = useRef<ReturnType<typeof setInterval>>();
+  const recordingKind = useRef<'audio' | 'video' | null>(null);
+  const socketRef = useRef(socket);
+  socketRef.current = socket;
+
+  const emitActivity = useCallback((kind: ActivityKind, active: boolean) => {
+    const connection = socketRef.current;
+    if (connection?.connected && joined.current) {
+      connection.emit('chat:activity', { channelId, parentId, kind, active });
+      if (kind === 'typing') connection.emit('chat:typing', { channelId, parentId, typing: active });
+    }
+  }, [channelId, parentId]);
+
+  const stopTyping = useCallback(() => {
+    clearTimeout(idleTimer.current);
+    if (typingActive.current) emitActivity('typing', false);
+    typingActive.current = false;
+    lastSent.current = 0;
+  }, [emitActivity]);
+
+  const notifyTyping = useCallback((active: boolean) => {
+    if (!active) return stopTyping();
+    if (!socketRef.current?.connected || !joined.current || document.visibilityState === 'hidden' || recordingKind.current) return;
+    const now = Date.now();
+    if (now - lastSent.current >= TYPING_REPEAT_MS) {
+      emitActivity('typing', true);
+      typingActive.current = true;
+      lastSent.current = now;
+    }
+    clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(stopTyping, TYPING_IDLE_MS);
+  }, [emitActivity, stopTyping]);
+
+  const notifyRecording = useCallback((kind: 'audio' | 'video' | null) => {
+    stopTyping();
+    clearInterval(recordingTimer.current);
+    if (recordingKind.current) emitActivity(recordingKind.current, false);
+    recordingKind.current = kind;
+    if (kind) {
+      emitActivity(kind, true);
+      recordingTimer.current = setInterval(() => emitActivity(kind, true), RECORDING_HEARTBEAT_MS);
+    }
+  }, [emitActivity, stopTyping]);
+
+  useEffect(() => {
+    if (!socket || !enabled) return;
+    const room = { channelId, parentId };
+    let active = true;
+    setActivities(new Map());
+    const join = () => {
+      if (!parentId) {
+        joined.current = true;
+        return;
+      }
+      socket.emit('chat:join', room, (result: { ok?: boolean }) => {
+        if (active) joined.current = Boolean(result?.ok);
+      });
+    };
+    const onDisconnect = () => {
+      joined.current = false;
+      typingActive.current = false;
+      setActivities(new Map());
+    };
+    const onActivity = (event: ChatActivity) => {
+      if (event.channelId !== channelId || (event.parentId ?? null) !== parentId || event.userId === myUserId) return;
+      setActivities((current) => {
+        const next = new Map(current);
+        if (event.active) next.set(event.sessionId, { ...event, expiresAt: Date.now() + ACTIVITY_STALE_MS });
+        else next.delete(event.sessionId);
+        return next;
+      });
+    };
+    const onLegacyTyping = (event: LegacyTypingEvent) => {
+      if (typeof event?.typing === 'boolean') onActivity({ ...event, kind: 'typing', active: event.typing });
+    };
+    socket.on('connect', join);
+    socket.on('disconnect', onDisconnect);
+    socket.on('chat:activity', onActivity);
+    socket.on('chat:typing', onLegacyTyping);
+    if (socket.connected) join();
+    const timer = setInterval(() => setActivities((current) => {
+      if (![...current.values()].some((entry) => entry.expiresAt <= Date.now())) return current;
+      return new Map([...current].filter(([, entry]) => entry.expiresAt > Date.now()));
+    }), 1_000);
+    return () => {
+      active = false;
+      stopTyping();
+      notifyRecording(null);
+      joined.current = false;
+      clearInterval(timer);
+      if (parentId) socket.emit('chat:leave', room);
+      socket.off('connect', join);
+      socket.off('disconnect', onDisconnect);
+      socket.off('chat:activity', onActivity);
+      socket.off('chat:typing', onLegacyTyping);
+    };
+  }, [socket, channelId, parentId, myUserId, enabled, stopTyping, notifyRecording]);
+
+  return { activities: [...activities.values()], notifyTyping, notifyRecording, stopTyping };
+}

@@ -49,11 +49,22 @@ export function readTelegramConfig(env = process.env) {
   };
 }
 
+/** Websites on another address that may call this server: the same list chat uses. */
+export function readAllowedOrigins(env = process.env) {
+  return String(env.SOCKET_ALLOWED_ORIGINS ?? '').split(',').map((v) => v.trim()).filter(Boolean).flatMap((v) => {
+    try {
+      return [new URL(v).origin];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** Returns { enabled: false, reason } instead of throwing, so the rest of Flow keeps working. */
 export function readDriveConfig(env = process.env) {
-  if (String(env.DRIVE_ENABLED ?? '').toLowerCase() !== 'true') return { enabled: false, reason: 'DRIVE_ENABLED is not true' };
+  if (String(env.DRIVE_ENABLED ?? '').toLowerCase() !== 'true') return { enabled: false, reason: 'DRIVE_ENABLED is not true', allowedOrigins: readAllowedOrigins(env) };
   const missing = REQUIRED.filter((name) => !env[name]);
-  if (missing.length > 0) return { enabled: false, reason: `Missing: ${missing.join(', ')}` };
+  if (missing.length > 0) return { enabled: false, reason: `Missing: ${missing.join(', ')}`, allowedOrigins: readAllowedOrigins(env) };
   try {
     const telegram = readTelegramConfig(env);
     if (!Number.isSafeInteger(telegram.channelId) || telegram.channelId < 1) {
@@ -66,6 +77,7 @@ export function readDriveConfig(env = process.env) {
     return {
       enabled: true,
       telegram,
+      allowedOrigins: readAllowedOrigins(env),
       supabaseUrl: env.VITE_SUPABASE_URL,
       serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
       signingSecret: env.DRIVE_SIGNING_SECRET,
@@ -74,6 +86,6 @@ export function readDriveConfig(env = process.env) {
       trashDays: positiveInt(env.DRIVE_TRASH_DAYS, 30, 'DRIVE_TRASH_DAYS'),
     };
   } catch (error) {
-    return { enabled: false, reason: error.message };
+    return { enabled: false, reason: error.message, allowedOrigins: readAllowedOrigins(env) };
   }
 }

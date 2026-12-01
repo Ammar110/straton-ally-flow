@@ -6,6 +6,11 @@ import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDrive } from './server/drive/index.js';
+import { createServer } from 'node:http';
+import { attachChatSocket } from './server/chat-socket.js';
+import { createChatSocketAccess } from './server/chat-socket-auth.js';
+import { fetchLinkPreview, normalizePreviewUrl } from './server/link-preview.js';
+import { createHuddleService } from './server/chat-huddle.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const distDir = join(__dirname, 'dist');
@@ -28,6 +33,9 @@ function getStripe() {
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const supabase = createClient(supabaseUrl, supabaseKey);
+const socketKey = process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+const chatAccess = supabaseUrl && socketKey ? createChatSocketAccess(supabaseUrl, socketKey) : null;
+const allowedOrigins = (process.env.SOCKET_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
 
 const app = express();
 // One reverse proxy (Coolify/Traefik) in front: use the client address it reports.
@@ -138,6 +146,70 @@ app.post('/api/create-payment-intent', async (req, res) => {
   }
 });
 
+function allowChatApiOrigin(req, res) {
+  const origin = req.get('origin');
+  if (!origin) return true;
+  let sameHost = false;
+  try { sameHost = new URL(origin).host === req.get('host'); } catch { /* invalid origin */ }
+  if (!sameHost && !allowedOrigins.includes(origin)) return false;
+  res.set('Access-Control-Allow-Origin', origin);
+  res.set('Vary', 'Origin');
+  res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  return true;
+}
+
+app.options('/api/chat/link-preview', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return res.sendStatus(204);
+});
+
+app.get('/api/chat/link-preview', async (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  if (!chatAccess) return res.status(503).json({ error: 'Chat preview service unavailable' });
+  const token = /^Bearer (.+)$/i.exec(req.get('authorization') ?? '')?.[1];
+  if (!token || !await chatAccess.authenticate(token)) return res.sendStatus(401);
+  try {
+    const url = normalizePreviewUrl(req.query.url);
+    const preview = await fetchLinkPreview(url.toString());
+    res.set('Cache-Control', 'private, max-age=1800');
+    return res.json(preview);
+  } catch (error) {
+    if (error instanceof TypeError || /Invalid URL|Unsupported URL|Private host|Private address/.test(error.message)) {
+      return res.status(400).json({ error: 'Invalid or private link' });
+    }
+    return res.status(502).json({ error: 'Preview unavailable' });
+  }
+});
+
+const huddles = createHuddleService({
+  url: process.env.LIVEKIT_URL,
+  apiKey: process.env.LIVEKIT_API_KEY,
+  apiSecret: process.env.LIVEKIT_API_SECRET,
+  chatAccess,
+  notificationDb: process.env.SUPABASE_SERVICE_ROLE_KEY ? supabase : null,
+});
+app.options('/api/chat/huddle/:channelId', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return res.sendStatus(204);
+});
+app.options('/api/chat/huddle/:channelId/announce', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return res.sendStatus(204);
+});
+app.get('/api/chat/huddle/:channelId', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return huddles.status(req, res);
+});
+app.post('/api/chat/huddle/:channelId', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return huddles.join(req, res);
+});
+app.post('/api/chat/huddle/:channelId/announce', (req, res) => {
+  if (!allowChatApiOrigin(req, res)) return res.sendStatus(403);
+  return huddles.announce(req, res);
+});
+
 // API: Stripe Webhook
 app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), async (req, res) => {
   const sig = req.headers['stripe-signature'];
@@ -216,6 +288,16 @@ app.use((req, res, next) => {
   res.status(404).send('Not found');
 });
 
-app.listen(port, host, () => {
+const httpServer = createServer(app);
+if (chatAccess) {
+  attachChatSocket(httpServer, {
+    ...chatAccess,
+    allowedOrigins,
+  });
+} else {
+  console.warn('Socket.IO chat disabled: set VITE_SUPABASE_URL and a Supabase publishable/anon key');
+}
+
+httpServer.listen(port, host, () => {
   console.log(`Server running on http://${host}:${port}`);
 });

@@ -22,7 +22,8 @@ describe('config', () => {
     VITE_SUPABASE_URL: 'http://x', SUPABASE_SERVICE_ROLE_KEY: 'k',
   };
   it('is off by default and names what is missing', () => {
-    expect(readDriveConfig({})).toEqual({ enabled: false, reason: 'DRIVE_ENABLED is not true' });
+    expect(readDriveConfig({})).toEqual({ enabled: false, reason: 'DRIVE_ENABLED is not true', allowedOrigins: [] });
+    expect(readDriveConfig({ SOCKET_ALLOWED_ORIGINS: 'https://a.com/, bad,https://b.com' }).allowedOrigins).toEqual(['https://a.com', 'https://b.com']);
     expect(readDriveConfig({ ...env, TELEGRAM_SESSION: '' }).reason).toBe('Missing: TELEGRAM_SESSION');
   });
   it('accepts a complete setup with defaults', () => {
@@ -236,7 +237,7 @@ describe('telegram', () => {
 });
 
 describe('routes', () => {
-  const config = { enabled: true, maxFileBytes: 50 * 1024 * 1024, trashDays: 30, signingSecret: 's'.repeat(32), encryptionKey: masterKey };
+  const config = { enabled: true, allowedOrigins: ['https://site.example'], maxFileBytes: 50 * 1024 * 1024, trashDays: 30, signingSecret: 's'.repeat(32), encryptionKey: masterKey };
   const driveId = randomUUID();
   let base;
   let server;
@@ -502,6 +503,36 @@ describe('routes', () => {
     expect(svg.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
     const html = await attach(Buffer.from('<script>1</script>'), { name: 'x.html', mimeType: 'text/html' });
     for (const bad of [html, randomUUID(), 'x']) expect((await req(`/public/${bad}`, { as: null })).status).toBe(404);
+  });
+
+  it('answers a website on an allowed address, and no other', async () => {
+    const preflight = (origin) => req('/uploads', { method: 'OPTIONS', as: null, headers: { Origin: origin, 'Access-Control-Request-Method': 'PUT' } });
+    const ok = await preflight('https://site.example');
+    expect([ok.status, ok.headers.get('access-control-allow-origin')]).toEqual([204, 'https://site.example']);
+    expect(ok.headers.get('access-control-allow-methods')).toContain('PUT');
+    expect(ok.headers.get('access-control-allow-credentials')).toBeNull();
+    for (const origin of ['https://evil.example', 'https://site.example.evil.com', 'null']) {
+      expect((await preflight(origin)).headers.get('access-control-allow-origin')).toBeNull();
+    }
+    const pdf = await req(await ticket(await upload(randomBytes(50), { name: 'a.pdf', mimeType: 'application/pdf' }), 'inline'));
+    expect(pdf.headers.get('content-security-policy')).toBe("frame-ancestors 'self' https://site.example");
+  });
+  it('sends voice and video clips in pieces players can continue from', async () => {
+    const data = randomBytes(CHUNK_BYTES + 1000);
+    const url = await ticket(await upload(data, { name: 'clip.webm', mimeType: 'video/webm;codecs=vp8,opus' }), 'inline');
+    let at = 0;
+    const parts = [];
+    while (at < data.length) {
+      const res = await req(url, { headers: { Range: `bytes=${at}-` } });
+      expect([res.status, res.headers.get('content-type')]).toEqual([206, 'video/webm']);
+      const piece = Buffer.from(await res.arrayBuffer());
+      expect(piece.length).toBeLessThanOrEqual(4 * 1024 * 1024);
+      parts.push(piece);
+      at += piece.length;
+    }
+    expect(Buffer.concat(parts).equals(data)).toBe(true);
+    const voice = await req(await ticket(await upload(randomBytes(50), { name: 'v.webm', mimeType: 'audio/webm;codecs=opus' }), 'inline'));
+    expect(voice.headers.get('content-type')).toBe('audio/webm');
   });
 
   it('gives a clean 404 when the Telegram message is gone', async () => {

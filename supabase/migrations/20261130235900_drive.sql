@@ -629,12 +629,15 @@ END;
 $$;
 
 -- The caller's own upload, only while they can still edit the drive.
+-- Skipped when 20261201000001_storage_in_drive has already replaced it, so re-running this file is safe.
+DO $guard$ BEGIN IF to_regclass('private.stored_files') IS NULL THEN
 CREATE OR REPLACE FUNCTION public.drive_server_get_upload(_user_id uuid, _id uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   SELECT to_jsonb(u) FROM private.drive_uploads u
   WHERE u.id = _id AND u.user_id = _user_id
     AND private.drive_role_for(u.drive_id, _user_id) IN ('editor', 'manager')
 $$;
+END IF; END $guard$;
 
 CREATE OR REPLACE FUNCTION public.drive_server_chunk_done(_id uuid, _chunk integer)
 RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
@@ -648,6 +651,8 @@ RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
 $$;
 
 -- Safe to call again: returns the same file id.
+-- Skipped when 20261201000001_storage_in_drive has already replaced it, so re-running this file is safe.
+DO $guard$ BEGIN IF to_regclass('private.stored_files') IS NULL THEN
 CREATE OR REPLACE FUNCTION public.drive_server_finish_upload(_user_id uuid, _id uuid)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE u private.drive_uploads; target uuid; new_id uuid;
@@ -671,6 +676,7 @@ BEGIN
   RETURN new_id;
 END;
 $$;
+END IF; END $guard$;
 
 -- Everything needed to stream a file, or NULL when this person can't read it.
 CREATE OR REPLACE FUNCTION public.drive_server_open_file(_user_id uuid, _file_id uuid, _log boolean DEFAULT false)

@@ -5,7 +5,7 @@ import { Download, Link2Off, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ItemIcon } from './components/bits';
 import { formatSize } from './lib';
-import { DriveError, publicFetch } from './server';
+import { DriveError, driveBase, publicFetch } from './server';
 
 /** Public page behind a share link. Works without signing in. */
 export default function SharePage() {
@@ -29,7 +29,7 @@ export default function SharePage() {
             <h1 className="mt-3 break-words text-[15px] font-semibold">{data.name}</h1>
             <p className="mt-1 text-[13px] text-muted-foreground">{formatSize(data.size)}</p>
             <Button asChild className="mt-5 w-full gap-2">
-              <a href={`/api/drive/share/${encodeURIComponent(token)}/download`} rel="noreferrer">
+              <a href={`${driveBase()}/api/drive/share/${encodeURIComponent(token)}/download`} rel="noreferrer">
                 <Download className="h-4 w-4" /> Download
               </a>
             </Button>
