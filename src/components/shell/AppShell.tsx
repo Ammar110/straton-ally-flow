@@ -1,10 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useTheme } from 'next-themes';
+import type { ImperativePanelHandle } from 'react-resizable-panels';
 import { Menu, Moon, PanelLeft, Search, Sun } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuth } from '@/hooks/useAuth';
 import { roleLabel } from '@/lib/permissions';
@@ -31,6 +33,7 @@ const DriveSidebar = lazy(() => import('@/features/drive/components/DriveSidebar
 const UploadTray = lazy(() => import('@/features/drive/components/UploadTray'));
 
 const SIDEBAR_KEY = 'flow.sidebar.collapsed';
+const CHAT_LAYOUT_KEY = 'flow.chat.sidebar.layout';
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -175,6 +178,8 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === '1');
+  const [viewportWidth, setViewportWidth] = useState(() => typeof window === 'undefined' ? 1200 : window.innerWidth);
+  const chatSidebarRef = useRef<ImperativePanelHandle>(null);
 
   const togglePalette = useCallback((update: (open: boolean) => boolean) => setPaletteOpen(update), []);
   useCommandPaletteShortcut(togglePalette);
@@ -187,6 +192,12 @@ export function AppShell() {
     setMobileNavOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    const updateWidth = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
   const railItems = useMemo(() => (user ? getRailItems(user) : []), [user]);
   const activeRail = useMemo(() => (user ? getActiveRailItem(user, pathname) : undefined), [user, pathname]);
   const sections = useMemo(() => (user ? getSidebarSections(user, pathname) : []), [user, pathname]);
@@ -198,6 +209,94 @@ export function AppShell() {
   if (!user) return null;
 
   const showSidebar = sections.length > 0 && !collapsed;
+  const resizeChat = showSidebar && activeRail?.id === 'chat' && viewportWidth >= 768;
+  const availableWidth = Math.max(1, viewportWidth - 56); // desktop rail
+  const chatMaxWidth = Math.min(560, availableWidth * 0.45);
+  const chatDefaultSize = (Math.min(300, chatMaxWidth) / availableWidth) * 100;
+  const chatMinSize = (216 / availableWidth) * 100;
+  const chatMaxSize = (chatMaxWidth / availableWidth) * 100;
+
+  const sidebar = showSidebar ? (
+    <aside className={cn(
+      'min-h-0 flex-col bg-sidebar',
+      resizeChat ? 'flex h-full w-full' : 'hidden w-60 shrink-0 border-r border-sidebar-border md:flex',
+    )} aria-label="Section">
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
+        <span className="text-[13px] font-semibold">{activeRail?.label ?? 'FLOW'}</span>
+        {activeRail?.id === 'home' ? (
+          <Badge variant="secondary" className="text-[10px] font-medium">
+            {roleLabel(user.accessRole)}
+          </Badge>
+        ) : null}
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        {activeRail?.id === 'chat' ? (
+          <Suspense fallback={null}>
+            <ChatSidebar />
+          </Suspense>
+        ) : activeRail?.id === 'projects' ? (
+          <Suspense fallback={null}>
+            <ProjectsSidebar />
+          </Suspense>
+        ) : activeRail?.id === 'drive' ? (
+          <Suspense fallback={null}>
+            <DriveSidebar />
+          </Suspense>
+        ) : (
+          <SidebarLinks sections={sections} />
+        )}
+      </ScrollArea>
+    </aside>
+  ) : null;
+
+  const page = (
+    <div className="flex h-full min-w-0 flex-1 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background/80 px-3 backdrop-blur md:px-4">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          aria-label="Open navigation"
+          className={cn('flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted md:hidden', focusRing)}
+        >
+          <Menu className="h-4 w-4" />
+        </button>
+        {sections.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+            aria-pressed={!collapsed}
+            className={cn(
+              'hidden h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted md:flex',
+              focusRing,
+            )}
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+        ) : null}
+        <h1 className="truncate text-[13px] font-medium">{pageTitle}</h1>
+        <div className="ml-auto flex items-center gap-2">
+          <div className="hidden md:block">
+            <SearchButton onClick={() => setPaletteOpen(true)} />
+          </div>
+          <div className="md:hidden">
+            <SearchButton compact onClick={() => setPaletteOpen(true)} />
+          </div>
+          <div className="md:hidden">
+            <UserMenu side="bottom" />
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 overflow-y-auto pb-16 md:pb-0">
+        <Suspense fallback={<PageSkeleton />}>
+          <RouteErrorBoundary>
+            <Outlet />
+          </RouteErrorBoundary>
+        </Suspense>
+      </main>
+    </div>
+  );
 
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
@@ -205,82 +304,30 @@ export function AppShell() {
         <Rail user={user} pathname={pathname} />
       </div>
 
-      {showSidebar ? (
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex" aria-label="Section">
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
-            <span className="text-[13px] font-semibold">{activeRail?.label ?? 'FLOW'}</span>
-            {activeRail?.id === 'home' ? (
-              <Badge variant="secondary" className="text-[10px] font-medium">
-                {roleLabel(user.accessRole)}
-              </Badge>
-            ) : null}
-          </div>
-          <ScrollArea className="flex-1">
-            {activeRail?.id === 'chat' ? (
-              <Suspense fallback={null}>
-                <ChatSidebar />
-              </Suspense>
-            ) : activeRail?.id === 'projects' ? (
-              <Suspense fallback={null}>
-                <ProjectsSidebar />
-              </Suspense>
-            ) : activeRail?.id === 'drive' ? (
-              <Suspense fallback={null}>
-                <DriveSidebar />
-              </Suspense>
-            ) : (
-              <SidebarLinks sections={sections} />
-            )}
-          </ScrollArea>
-        </aside>
-      ) : null}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background/80 px-3 backdrop-blur md:px-4">
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen(true)}
-            aria-label="Open navigation"
-            className={cn('flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted md:hidden', focusRing)}
+      {resizeChat ? (
+        <ResizablePanelGroup direction="horizontal" autoSaveId={`${CHAT_LAYOUT_KEY}.${user.id}`} className="min-w-0 flex-1">
+          <ResizablePanel
+            ref={chatSidebarRef}
+            id="chat-sidebar"
+            order={1}
+            defaultSize={chatDefaultSize}
+            minSize={chatMinSize}
+            maxSize={chatMaxSize}
           >
-            <Menu className="h-4 w-4" />
-          </button>
-          {sections.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setCollapsed((c) => !c)}
-              aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
-              aria-pressed={!collapsed}
-              className={cn(
-                'hidden h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted md:flex',
-                focusRing,
-              )}
-            >
-              <PanelLeft className="h-4 w-4" />
-            </button>
-          ) : null}
-          <h1 className="truncate text-[13px] font-medium">{pageTitle}</h1>
-          <div className="ml-auto flex items-center gap-2">
-            <div className="hidden md:block">
-              <SearchButton onClick={() => setPaletteOpen(true)} />
-            </div>
-            <div className="md:hidden">
-              <SearchButton compact onClick={() => setPaletteOpen(true)} />
-            </div>
-            <div className="md:hidden">
-              <UserMenu side="bottom" />
-            </div>
-          </div>
-        </header>
-
-        <main className="flex-1 overflow-y-auto pb-16 md:pb-0">
-          <Suspense fallback={<PageSkeleton />}>
-            <RouteErrorBoundary>
-              <Outlet />
-            </RouteErrorBoundary>
-          </Suspense>
-        </main>
-      </div>
+            {sidebar}
+          </ResizablePanel>
+          <ResizableHandle
+            withHandle
+            aria-label="Resize chat list"
+            title="Drag to resize; double-click to reset"
+            onDoubleClick={() => chatSidebarRef.current?.resize(chatDefaultSize)}
+            className="w-1 bg-sidebar-border after:w-3 hover:bg-primary/60 data-[resize-handle-active]:bg-primary"
+          />
+          <ResizablePanel id="chat-content" order={2} minSize={100 - chatMaxSize}>
+            {page}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      ) : <>{sidebar}{page}</>}
 
       {/* Mobile navigation */}
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
