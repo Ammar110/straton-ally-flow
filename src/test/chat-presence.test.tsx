@@ -21,7 +21,7 @@ vi.mock('@/integrations/supabase/client', () => {
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 
-const { currentStatus, NO_STATUS, notificationsPaused, PresenceDot, presenceStore, StatusEmoji, StatusProvider, useMyStatus, usePresence } = await import('@/features/chat/presence');
+const { currentStatus, InJamMark, NO_STATUS, notificationsPaused, PresenceDot, presenceStore, StatusEmoji, StatusProvider, useMyStatus, usePresence } = await import('@/features/chat/presence');
 const { endOf, STATUS_PRESETS } = await import('@/features/chat/status-options');
 const { StatusDialog } = await import('@/features/chat/components/StatusMenu');
 
@@ -92,6 +92,14 @@ describe('presence', () => {
     expect(screen.getByRole('img', { name: 'Offline, notifications paused' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Offline' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Status: 🎧 Focusing' })).toBeInTheDocument();
+  });
+  it('shows headphones only while somebody is in a Jam', () => {
+    wrap(<><InJamMark userId="ann" /><InJamMark userId="bob" /></>);
+    expect(screen.queryByRole('img', { name: 'In a Jam' })).not.toBeInTheDocument();
+    act(() => presenceStore.replaceJams(['ann', 42, null]));
+    expect(screen.getByRole('img', { name: 'In a Jam' })).toBeInTheDocument();
+    act(() => presenceStore.setJam('ann', false));
+    expect(screen.queryByRole('img', { name: 'In a Jam' })).not.toBeInTheDocument();
   });
   it('shows a change made by somebody else at once, and removes a status when it ends', async () => {
     wrap(<StatusEmoji userId="ann" />);
