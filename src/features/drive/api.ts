@@ -14,6 +14,7 @@ import type {
   DriveShare,
   DriveStatus,
   ItemKind,
+  LegacyImportResult,
   NoteColor,
   TrashItem,
 } from './types';
@@ -80,6 +81,64 @@ export function useDriveStatus() {
     queryKey: driveKeys.status(),
     staleTime: 5 * 60_000,
     queryFn: () => driveFetch<DriveStatus>('/status'),
+  });
+}
+
+export function useUnlockDrive(driveId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (password: string) => driveFetch<{ unlockedUntil: string }>(`/drives/${driveId}/unlock`, { method: 'POST', json: { password } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: driveKeys.drives() }),
+  });
+}
+
+export function useLockDrive(driveId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => unwrap(await db.rpc('drive_lock', { _drive_id: driveId })),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.contents(driveId) });
+    },
+  });
+}
+
+export function useDrivePasswordMutations(driveId: string) {
+  const queryClient = useQueryClient();
+  const onSuccess = () => queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
+  return {
+    setPassword: useMutation({
+      mutationFn: (value: { password: string; scope: 'open' | 'edit' }) =>
+        driveFetch<{ scope: 'open' | 'edit' }>(`/drives/${driveId}/password`, { method: 'POST', json: value }),
+      onSuccess,
+    }),
+    removePassword: useMutation({
+      mutationFn: () => driveFetch<{ removed: boolean }>(`/drives/${driveId}/password`, { method: 'DELETE' }),
+      onSuccess,
+    }),
+  };
+}
+
+export function useEmptyTrash(driveId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => driveFetch<{ queued: number; removed: number }>(`/drives/${driveId}/empty-trash`, { method: 'POST' }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: driveKeys.trash(driveId) });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.contents(driveId) });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
+    },
+  });
+}
+
+export function useLegacyImport() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (driveId: string) => driveFetch<LegacyImportResult>('/legacy-import', { method: 'POST', json: { driveId } }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
+      void queryClient.invalidateQueries({ queryKey: ['drive', 'contents'] });
+    },
   });
 }
 

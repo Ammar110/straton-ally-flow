@@ -1,6 +1,9 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 
 const BLOCK = 16;
+const SCRYPT = promisify(scrypt);
+const PASSWORD_COST = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
 
 /** A fresh file key and starting counter. Each file gets its own, so a keystream is never reused across files. */
 export function newFileKey() {
@@ -44,6 +47,27 @@ export function cipherAt({ key, iv }, offset) {
 
 export function sha256Hex(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/** Password hashes are deliberately independent of Supabase login passwords. */
+export async function hashDrivePassword(password) {
+  const salt = randomBytes(16);
+  const hash = await SCRYPT(password, salt, 32, PASSWORD_COST);
+  return `scrypt-v1$${PASSWORD_COST.N}$${PASSWORD_COST.r}$${PASSWORD_COST.p}$${salt.toString('base64url')}$${hash.toString('base64url')}`;
+}
+
+export async function verifyDrivePassword(password, stored) {
+  const [version, n, r, p, salt, expected, extra] = String(stored).split('$');
+  if (version !== 'scrypt-v1' || extra !== undefined || !salt || !expected) return false;
+  const cost = { N: Number(n), r: Number(r), p: Number(p), maxmem: 32 * 1024 * 1024 };
+  if (cost.N !== PASSWORD_COST.N || cost.r !== PASSWORD_COST.r || cost.p !== PASSWORD_COST.p) return false;
+  try {
+    const wanted = Buffer.from(expected, 'base64url');
+    const actual = await SCRYPT(password, Buffer.from(salt, 'base64url'), wanted.length, cost);
+    return wanted.length > 0 && wanted.length === actual.length && timingSafeEqual(wanted, actual);
+  } catch {
+    return false;
+  }
 }
 
 function signature(body, secret) {

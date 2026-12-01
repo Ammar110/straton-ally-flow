@@ -16,11 +16,12 @@ Apply these to a staging copy first, in this order:
 1. `supabase/migrations/20261130235900_drive.sql`
 2. `supabase/migrations/20261201000001_storage_in_drive.sql`
 3. `supabase/migrations/20261201235900_drive_settings.sql`
+4. `supabase/migrations/20261201235910_department_drives.sql`
 
-Then run `drive_checks.sql`, `storage_checks.sql` and `drive_settings_checks.sql` from `supabase/tests` there. Every line must say PASS.
+Then run `drive_checks.sql`, `storage_checks.sql`, `drive_settings_checks.sql` and `department_drives_checks.sql` from `supabase/tests` there. Every line must say PASS.
 They roll themselves back, but never run them on production.
 
-Then apply all three to production, before deploying the new version. The current version keeps working with them.
+Then apply all four to production, before deploying the new version. The current version keeps working with them.
 All can be run again safely. (The first was briefly named `20261130000001_drive.sql`, a number another migration already used.)
 
 ## 2. Connect Telegram
@@ -82,6 +83,12 @@ It uploads, downloads, compares and deletes a random file, and prints the speed.
 
 ## 5. Import the old TelegramDrive
 
+**From Saved Messages in Flow (no database file needed):**
+
+Once Telegram is connected, an admin can open **Drive, Storage connection** and click **Find old files**. Flow scans Saved Messages for documents carrying the old TelegramDrive filename signature and places them into **Company drive → Old drive** without duplicates. Folders, notes, and compressed photos still require the SQLite database import below; running the CLI import afterwards moves files still in **Old drive** into their original folders.
+
+**Full database import (folders, notes, compressed photos, and user mapping):**
+
 1. Stop uploads on the old drive.
 2. Copy `/app/data/telegram_drive.db` from the old container.
 3. Optional: create `users.csv` with lines like `oldusername,person@stratonally.com`.
@@ -134,7 +141,9 @@ elsewhere. The container's terminal in Coolify is the right place.
 ## 7. First use
 
 1. Open Drive, then Company drive, then settings: add the people who may upload as Editors. Everyone else can view.
-2. Create team drives (HR, Finance, ...) and add their members. Admins and managers can do this.
+2. Every department automatically has its own drive space (created and renamed with the department; a department cannot be deleted while its drive has files, folders, notes, trash, or assigned employees). Active people assigned to a department get Editor access by default, and explicit member roles or general access still apply.
+3. Admins can add a password to any department drive in **Drive settings → Security** (protecting either opening/viewing or editing only; unlocked for 8 hours per user, and admins are never prompted).
+4. Create additional team drives (HR, Finance, ...) if needed and add their members. Admins and managers can do this.
 
 ## Operations
 

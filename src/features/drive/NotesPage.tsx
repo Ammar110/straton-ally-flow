@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { useDirectory } from '@/features/chat/api';
 import { useDrive, useNoteMutations, useNotes } from './api';
 import { EmptyState, RowSkeleton } from './components/bits';
+import { EditLockBanner, LockedDrive } from './components/DriveLock';
 import { ConfirmDialog, errorText } from './components/dialogs';
 import { NOTE_COLORS, canEdit as roleCanEdit } from './lib';
 import type { DriveNote, NoteColor } from './types';
@@ -89,6 +90,7 @@ export default function DriveNotesPage() {
 
   if (driveLoading || isLoading) return <div className="page"><RowSkeleton /></div>;
   if (!drive) return <div className="page"><EmptyState icon={StickyNote} title="This drive isn't available">You may not have access, or it no longer exists.</EmptyState></div>;
+  if (drive.locked && drive.password_scope === 'open') return <LockedDrive drive={drive} />;
 
   return (
     <div className="page">
@@ -103,6 +105,7 @@ export default function DriveNotesPage() {
           </Button>
         ) : null}
       </div>
+      <EditLockBanner drive={drive} />
       {isError ? (
         <EmptyState icon={StickyNote} title="Notes couldn't be loaded" action={<Button size="sm" variant="outline" onClick={() => void refetch()}>Try again</Button>} />
       ) : notes.length === 0 ? (

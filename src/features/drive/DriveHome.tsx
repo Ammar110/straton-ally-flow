@@ -1,6 +1,6 @@
 import { useDeferredValue, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Building2, HardDrive, Plus, Search } from 'lucide-react';
+import { AlertTriangle, Building2, HardDrive, History, LockKeyhole, Plus, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { usePermissions } from '@/hooks/usePermissions';
@@ -66,6 +66,8 @@ export default function DriveHome() {
   const canCreate = can('drive.create');
   const status = useDriveStatus();
   const disconnected = status.isError || status.data?.connected === false;
+  const companyDrive = drives.find((d) => d.is_company);
+  const showOldDriveHint = status.data?.connected === true && can('settings.manage') && companyDrive && Number(companyDrive.file_count) === 0;
 
   return (
     <div className="page">
@@ -86,6 +88,14 @@ export default function DriveHome() {
           <span className="min-w-0 flex-1">File storage isn't connected, so nobody can upload files in Flow.</span>
           <Button asChild variant="outline" size="sm" className="h-7">
             <Link to="/drive/setup">Connect Telegram</Link>
+          </Button>
+        </div>
+      ) : showOldDriveHint ? (
+        <div className="mb-5 flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-[13px]">
+          <History className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+          <span className="min-w-0 flex-1">Migrating from the previous TelegramDrive? Flow can find and import those files from Saved Messages.</span>
+          <Button asChild variant="outline" size="sm" className="h-7">
+            <Link to="/drive/setup">Find old files</Link>
           </Button>
         </div>
       ) : null}
@@ -115,7 +125,10 @@ export default function DriveHome() {
                 <div className="flex items-center gap-2">
                   <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
                   <span className="truncate text-[14px] font-semibold">{d.name}</span>
-                  <span className="ml-auto rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{ROLE_LABEL[d.my_role]}</span>
+                  <span className="ml-auto inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                    {d.locked ? <LockKeyhole className="h-3 w-3" aria-hidden /> : null}
+                    {d.locked && !d.my_role ? 'Locked' : ROLE_LABEL[d.my_role!]}
+                  </span>
                 </div>
                 <p className="mt-1.5 line-clamp-2 min-h-[36px] text-[12px] text-muted-foreground">{d.description || 'No description'}</p>
                 <p className="mt-2 text-[11px] text-muted-foreground">

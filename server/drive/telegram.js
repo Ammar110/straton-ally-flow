@@ -219,6 +219,43 @@ export function createTelegram(config, { createClient = newTelegramClient, conne
   }
 
   /**
+   * Document metadata from Saved Messages, newest first. The importer applies
+   * the old app's filename signature before storing anything.
+   */
+  async function legacyDocuments(maxMessages = 20_000) {
+    const { selfId } = await ready();
+    const messages = [];
+    let offsetId = 0;
+    let scanned = 0;
+    while (scanned < maxMessages) {
+      const result = await call({
+        _: 'messages.search', peer: { _: 'inputPeerSelf' }, q: '', filter: { _: 'inputMessagesFilterDocument' },
+        minDate: 0, maxDate: 0, offsetId, addOffset: 0, limit: Math.min(100, maxMessages - scanned), maxId: 0, minId: 0, hash: Long.ZERO,
+      });
+      const page = result.messages ?? [];
+      const regular = page.filter((m) => m._ === 'message' && m.peerId?._ === 'peerUser' && m.peerId.userId === selfId);
+      scanned += page.length;
+      for (const message of regular) {
+        const document = message.media?._ === 'messageMediaDocument' && message.media.document?._ === 'document' ? message.media.document : null;
+        const storedName = document?.attributes?.find((a) => a._ === 'documentAttributeFilename')?.fileName;
+        if (!document || !storedName) continue;
+        messages.push({
+          messageId: message.id,
+          caption: message.message,
+          storedName,
+          size: Number(document.size),
+          mimeType: document.mimeType || null,
+          createdAt: new Date(Number(message.date) * 1000).toISOString(),
+        });
+      }
+      const next = Math.min(...page.map((m) => m.id).filter(Number.isSafeInteger));
+      if (page.length < 100 || !Number.isSafeInteger(next) || next < 1 || next === offsetId) break;
+      offsetId = next;
+    }
+    return { messages, scanned, truncated: scanned >= maxMessages };
+  }
+
+  /**
    * Bytes start..end (inclusive) of a file, in order. Requests a few parts
    * ahead and stops when the consumer stops reading.
    */
@@ -280,6 +317,7 @@ export function createTelegram(config, { createClient = newTelegramClient, conne
     sendPart,
     sendDocument,
     deleteMessage,
+    legacyDocuments,
     read,
     /** The largest file the account can store. */
     async maxBytes() {
