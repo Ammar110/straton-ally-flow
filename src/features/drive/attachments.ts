@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { DriveError, driveFetch } from './server';
+import { DriveError, driveBase, driveFetch } from './server';
 import { httpTransport, transferFile, type StartedUpload } from './uploads';
 
 /**
@@ -17,7 +17,7 @@ const PATH = new RegExp(`/drive/(${UUID})$`);
 
 export const attachmentPath = (scopeId: string, fileId: string) => `${scopeId}/drive/${fileId}`;
 export const attachmentId = (path: string | null | undefined) => PATH.exec(path ?? '')?.[1] ?? null;
-export const publicFileUrl = (fileId: string) => `/api/drive/public/${fileId}`;
+export const publicFileUrl = (fileId: string) => `${driveBase()}/api/drive/public/${fileId}`;
 
 /** One chunk covers most attachments; a few quick retries cover a dropped connection. */
 export async function uploadAttachment(
@@ -92,7 +92,12 @@ async function flush() {
     const part = ids.slice(i, i + 200);
     try {
       const { files } = await driveFetch<{ files: Record<string, AttachmentLink> }>('/attachments/tickets', { method: 'POST', json: { ids: part } });
-      for (const id of part) batch.get(id)!.forEach((w) => w.resolve(files[id] ?? null));
+      const base = driveBase();
+      for (const id of part) {
+        const f = files[id];
+        const link = f ? { ...f, url: `${base}${f.url}`, download: `${base}${f.download}` } : null;
+        batch.get(id)!.forEach((w) => w.resolve(link));
+      }
     } catch (error) {
       for (const id of part) batch.get(id)!.forEach((w) => w.reject(error));
     }

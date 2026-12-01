@@ -13,14 +13,14 @@ Files from chat and tasks are not listed in any drive. Who can open one is decid
 
 Apply these to a staging copy first, in this order:
 
-1. `supabase/migrations/20261130000001_drive.sql`
+1. `supabase/migrations/20261130235900_drive.sql`
 2. `supabase/migrations/20261201000001_storage_in_drive.sql`
 
 Then run `supabase/tests/drive_checks.sql` and `supabase/tests/storage_checks.sql` there. Every line must say PASS.
 They roll themselves back, but never run them on production.
 
 Then apply both migrations to production, before deploying the new version. The current version keeps working with them.
-If you ever re-run the first one, re-run the second one after it: it replaces two functions of the first.
+Both can be run again safely. (The first was briefly named `20261130000001_drive.sql`, a number another migration already used.)
 
 ## 2. Telegram account
 
@@ -130,6 +130,8 @@ elsewhere. The container's terminal in Coolify is the right place.
 - **Session revoked or leaked:** end it in Telegram (Settings, Devices), keep `DRIVE_ENCRYPTION_KEY`,
   `TELEGRAM_CHANNEL_ID` and `TELEGRAM_CHANNEL_ACCESS_HASH` in `.env`, move `.env.drive` away and run `npm run drive:login` again.
   Use the same account: the channel's access hash belongs to it.
+- **Website hosted separately from the Node server:** set `VITE_SOCKET_URL` (website build) and `SOCKET_ALLOWED_ORIGINS`
+  (server), the same settings realtime chat uses. The drive follows them. `--app-url` in the mover is then the Node server's address.
 - **Health:** admins can open `/api/drive/health` with their login token; it shows the connection state and last error.
 - **Backups:** back up the Supabase database as well. Without it nothing in the channel can be named or decrypted.
   Keep a second copy of critical files, because Telegram can limit or ban an account.

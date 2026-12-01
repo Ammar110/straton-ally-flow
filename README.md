@@ -1,5 +1,48 @@
 # Welcome to your Lovable project
 
+## Realtime chat
+
+### Huddles
+
+Conversation members can start or join an eight-person LiveKit huddle from the chat header. Huddles offer microphone, optional camera, screen sharing, and a chat panel that writes to the existing conversation. The Node server checks Supabase membership before issuing a room-scoped access token; LiveKit Cloud carries media, so audio and video do not pass through the Node host. The header checks active room count every 15 seconds while a conversation is open. The meeting UI loads only when someone opens a huddle.
+
+Add these **server runtime** variables to local `.env.local` and the production Node/Docker host:
+
+```text
+LIVEKIT_URL=wss://stratonally-flow-srmg4k6l.livekit.cloud
+LIVEKIT_API_KEY=<your LiveKit API key>
+LIVEKIT_API_SECRET=<your LiveKit API secret>
+```
+
+Keep the key and secret out of frontend build variables and source control. The existing `VITE_SOCKET_URL` and `SOCKET_ALLOWED_ORIGINS` settings also apply to the huddle API when the frontend and Node server use different origins. Huddles return a clear unavailable response if the server credentials are missing. Recording is not enabled yet; it needs an approved storage destination and LiveKit Egress configuration before a recording control can save a usable file. Watch the LiveKit Cloud usage dashboard when using the free tier.
+
+Channel headers include Messages, Files & links, and member-managed resource tabs. Members can add a canvas, saved link, folder, list, or workflow, rearrange or hide tabs, and start with a project, bug intake, or meeting template. Canvases use the same safe Markdown renderer as messages. Lists track status, priority, assignee, and due date. Workflows can be run manually or when a message contains a keyword; they can post a channel message or add a list item. Resources and foldered files follow channel read and membership permissions. Apply `supabase/migrations/20261130000002_chat_channel_tabs.sql` before deploying the frontend change.
+
+The existing Node server hosts Socket.IO alongside the API. Messages and chat permissions remain in Supabase; Socket.IO carries typing, voice recording, video recording, and immediate saved-message notifications. The chat sidebar watches joined channels, so it shows activity beside the conversation name even while another channel is open. Activity clears when a person stops or a connection closes.
+
+New active Flow members send a system join notice to each existing active member in a one-to-one DM. `supabase/migrations/20261130000003_flow_join_direct_messages.sql` also performs a one-time backfill between all current active members; it reuses existing DMs and uses a unique index so rerunning it cannot duplicate notices. Apply the following `20261130000004_flow_join_unread.sql` migration as well so new notices show as unread. Deploy the chat UI before applying these migrations so the notices render as join cards. The backfill creates up to `n × (n - 1) / 2` DMs and `n × (n - 1)` notices for `n` active members.
+
+Messages show rich previews for public web links. The frontend requests metadata from the Node host at `/api/chat/link-preview`, using `VITE_SOCKET_URL` when the frontend is hosted separately. Deploy the updated Node server as well as the frontend for previews to appear. The route requires a signed-in user and uses `SOCKET_ALLOWED_ORIGINS` for cross-origin frontend requests. Mentions highlight while composing and in sent messages; unique full names typed after `@` are resolved when sent.
+
+Attachments, voice clips and video clips are stored in the shared drive's Telegram storage (see `docs/SHARED_DRIVE_SETUP.md`) and uploaded in chunks with progress. They need the Node server; nothing is uploaded to Supabase Storage. A live camera view appears while recording, and a playable preview appears before sending. Apply `supabase/migrations/20261130000001_chat_orphan_upload_cleanup.sql` along with the other migrations so failed sends can remove staged files.
+
+For local development, start the Node server with `node --env-file=.env.local server.js` on port 3000 and Vite with `npm run dev` on port 8080. Vite proxies `/api` and `/socket.io` to the Node server. The Node process needs `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` (or `VITE_SUPABASE_ANON_KEY` / `SUPABASE_ANON_KEY`), and the existing server variables such as `STRIPE_SECRET_KEY`. Vite loads the Supabase variables from `.env.local`.
+
+On the existing Node/Docker host, serve the frontend and Socket.IO from the same origin when possible. If Netlify serves the frontend, set `VITE_SOCKET_URL=https://your-node-host.example` in its build environment and `SOCKET_ALLOWED_ORIGINS=https://your-netlify-site.example` in the Node runtime environment. Use comma-separated origins for multiple frontend domains. The reverse proxy must forward WebSocket upgrades on `/socket.io`. Both frontend and socket host should use HTTPS in production.
+
+For a Docker build, pass the public frontend values as build arguments and set the Node runtime values separately:
+
+```sh
+docker build \
+  --build-arg VITE_SUPABASE_URL="$VITE_SUPABASE_URL" \
+  --build-arg VITE_SUPABASE_PUBLISHABLE_KEY="$VITE_SUPABASE_PUBLISHABLE_KEY" \
+  --build-arg VITE_SOCKET_URL="$VITE_SOCKET_URL" \
+  -t straton-ally-flow .
+docker run -p 3000:3000 --env-file ./server.env straton-ally-flow
+```
+
+`VITE_SOCKET_URL` can be omitted when this same container serves the frontend. `server.env` must provide the Supabase URL, publishable key, Stripe key, and any other existing server settings; keep it outside the image and source control. The current Socket.IO server uses in-memory rooms, so run one Node instance until a shared adapter is configured. If the socket host is unavailable, stored messages continue through Supabase Realtime; typing indicators disappear until it reconnects.
+
 ## Project info
 
 **URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID

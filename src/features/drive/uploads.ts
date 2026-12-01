@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { DriveError, authHeader, driveFetch, toDriveError } from './server';
+import { DriveError, authHeader, driveBase, driveFetch, toDriveError } from './server';
 
 export type UploadState = 'queued' | 'uploading' | 'retrying' | 'saving' | 'done' | 'error';
 
@@ -63,7 +63,7 @@ export const httpTransport: UploadTransport = {
       const xhr = new XMLHttpRequest();
       const onAbort = () => xhr.abort();
       const finish = () => signal.removeEventListener('abort', onAbort);
-      xhr.open('PUT', `/api/drive/uploads/${id}/parts/${n}`);
+      xhr.open('PUT', `${driveBase()}/api/drive/uploads/${id}/parts/${n}`);
       xhr.setRequestHeader('Authorization', headers.Authorization);
       xhr.setRequestHeader('Content-Type', 'application/octet-stream');
       xhr.timeout = 10 * 60_000;

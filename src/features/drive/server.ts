@@ -1,5 +1,11 @@
 import { supabase } from '@/integrations/supabase/client';
 
+/**
+ * Where the Node server is. Empty when it also serves the website; otherwise
+ * VITE_SOCKET_URL, the same setting chat uses for a separately hosted website.
+ */
+export const driveBase = () => (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim().replace(/\/+$/, '') ?? '';
+
 /** An error answer from /api/drive. Status 0 means no answer at all. */
 export class DriveError extends Error {
   constructor(
@@ -29,7 +35,7 @@ export function toDriveError(status: number, text: string): DriveError {
 }
 
 async function request<T>(path: string, init: RequestInit): Promise<T> {
-  const response = await fetch(`/api/drive${path}`, init);
+  const response = await fetch(`${driveBase()}/api/drive${path}`, init);
   const text = await response.text();
   if (!response.ok) throw toDriveError(response.status, text);
   try {
@@ -58,8 +64,10 @@ export interface Ticket {
   type: string | null;
 }
 
-export const getTicket = (fileId: string, kind: 'inline' | 'attachment') =>
-  driveFetch<Ticket>(`/files/${fileId}/ticket`, { method: 'POST', json: { kind } });
+export async function getTicket(fileId: string, kind: 'inline' | 'attachment'): Promise<Ticket> {
+  const ticket = await driveFetch<Ticket>(`/files/${fileId}/ticket`, { method: 'POST', json: { kind } });
+  return { ...ticket, url: `${driveBase()}${ticket.url}` };
+}
 
 export async function downloadFile(fileId: string) {
   const { url } = await getTicket(fileId, 'attachment');

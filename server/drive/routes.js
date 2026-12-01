@@ -18,6 +18,7 @@ const IMAGES = { perKey: 12, total: 24, maxWaiting: 800, waitMs: 45_000 };
 const ATTACHMENT_KINDS = new Set(['chat', 'task', 'work_chat', 'work_task', 'avatar', 'logo']);
 /** Images up to this size are kept in memory after the first view, 64 MB in all. */
 const CACHED_IMAGE_BYTES = 2 * 1024 * 1024;
+const MEDIA_PIECE_BYTES = 4 * 1024 * 1024;
 const PUBLIC_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_CACHE_BYTES = 64 * 1024 * 1024;
 
@@ -61,10 +62,27 @@ function slotGuard(perKey, total, keyOf, message) {
 
 export function createDriveRouter({ config, telegram, store, log = console }) {
   const router = express.Router();
+  const { allowedOrigins = [] } = config;
+  /** Files may only be embedded by Flow itself, wherever the website is hosted. */
+  const resourcePolicy = allowedOrigins.length > 0 ? 'cross-origin' : 'same-origin';
+  const frameAncestors = `frame-ancestors ${["'self'", ...allowedOrigins].join(' ')}`;
   router.use((req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    // A website hosted elsewhere. Access is by Bearer token or signed link, never by cookie.
+    const { origin } = req.headers;
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
+      if (req.method === 'OPTIONS') {
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Range');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+        res.setHeader('Access-Control-Max-Age', '600');
+        return res.sendStatus(204);
+      }
+    }
     next();
   });
 
@@ -274,7 +292,7 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
   async function stream(req, res, file, kind) {
     const type = kind === 'inline' ? inlineType(file.name, file.mime_type) : null;
     if (type?.startsWith('image/') && !req.headers.range && Number(file.size_bytes) <= CACHED_IMAGE_BYTES) {
-      return sendImage(req, res, file, type, { 'Cache-Control': 'private, max-age=3600', 'Cross-Origin-Resource-Policy': 'same-origin' });
+      return sendImage(req, res, file, type, { 'Cache-Control': 'private, max-age=3600', 'Cross-Origin-Resource-Policy': resourcePolicy });
     }
     if (!(await takeTurn(downloads, req, res))) return;
     const location = await locateFile(file);
@@ -282,11 +300,11 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
     res.setHeader('Content-Type', type ?? 'application/octet-stream');
     res.setHeader('Content-Disposition', contentDisposition(type ? 'inline' : 'attachment', file.name));
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', resourcePolicy);
     // Chrome's PDF viewer doesn't work inside a CSP sandbox; every other type is locked down.
     res.setHeader('Content-Security-Policy', type === 'application/pdf'
-      ? "frame-ancestors 'self'"
-      : "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; frame-ancestors 'self'; sandbox");
+      ? frameAncestors
+      : `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; ${frameAncestors}; sandbox`);
 
     const range = parseRange(req.headers.range, size);
     if (range === 'invalid') {
@@ -294,7 +312,10 @@ export function createDriveRouter({ config, telegram, store, log = console }) {
       return res.status(416).end();
     }
     const start = range?.start ?? 0;
-    const end = range?.end ?? size - 1;
+    let end = range?.end ?? size - 1;
+    // Players ask for "everything from here" and then pause. Answer in pieces, so a channel
+    // full of voice and video clips doesn't hold a download slot for each of them.
+    if (range && kind === 'inline' && /^(audio|video)\//.test(type ?? '')) end = Math.min(end, start + MEDIA_PIECE_BYTES - 1);
     res.status(range ? 206 : 200);
     if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
     res.setHeader('Content-Length', String(end - start + 1));

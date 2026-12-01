@@ -1,13 +1,19 @@
 import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { RotateCw, X } from 'lucide-react';
+import type { Socket } from 'socket.io-client';
+import { useAuth } from '@/hooks/useAuth';
 import { useSendMessage, useThread } from '../api';
-import type { DirectoryPerson } from '../types';
+import { useTypingRoom } from '../useChatSocket';
+import type { ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { MessageItem } from './MessageItem';
 import { shouldGroup } from './MessageList';
+import { TypingIndicator } from './TypingIndicator';
 
 interface ThreadPaneProps {
+  socket: Socket | null;
   parentId: string;
+  initialParent?: ChatMessage;
   channelTitle: string;
   byId: Map<string, DirectoryPerson>;
   people: DirectoryPerson[];
@@ -16,14 +22,17 @@ interface ThreadPaneProps {
   onClose: () => void;
 }
 
-export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canReact, onClose }: ThreadPaneProps) {
+export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, onClose }: ThreadPaneProps) {
+  const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
   const endRef = useRef<HTMLDivElement>(null);
   const replies = thread.data?.replies ?? [];
+  const parent = thread.data?.parent ?? initialParent;
+  const typing = useTypingRoom(socket, parent?.channel_id ?? '', parentId, user?.id, Boolean(parent));
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' });
+    endRef.current?.scrollIntoView?.({ block: 'end' });
   }, [replies.length]);
 
   useEffect(() => {
@@ -33,8 +42,6 @@ export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canR
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-
-  const parent = thread.data?.parent;
 
   return (
     <aside
@@ -57,13 +64,23 @@ export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canR
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto py-2">
-        {thread.isLoading ? (
+        {thread.isLoading && !parent ? (
           <p className="px-4 py-6 text-[13px] text-muted-foreground">Loading thread…</p>
-        ) : !parent ? (
+        ) : !parent && !thread.isError ? (
           <p className="px-4 py-6 text-[13px] text-muted-foreground">This thread isn't available.</p>
         ) : (
           <>
-            <MessageItem message={parent} compact={false} byId={byId} people={people} canReact={canReact} />
+            {parent ? <MessageItem message={parent} compact={false} byId={byId} people={people} canReact={canReact} /> : null}
+            {thread.isError ? (
+              <div className="mx-4 my-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-[12px]">
+                <p className="font-medium">Could not load thread replies.</p>
+                <p className="mt-1 text-muted-foreground">{thread.error instanceof Error ? thread.error.message : 'Please try again.'}</p>
+                <button type="button" onClick={() => void thread.refetch()} className="mt-2 inline-flex items-center gap-1 font-medium text-primary hover:underline"><RotateCw className="h-3 w-3" /> Retry</button>
+              </div>
+            ) : thread.isFetching ? (
+              <p className="px-4 py-3 text-[12px] text-muted-foreground">Loading replies…</p>
+            ) : null}
+            {parent ? <>
             <div className="my-2 flex items-center gap-3 px-4">
               <span className="text-[11px] font-medium text-muted-foreground">
                 {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
@@ -80,20 +97,27 @@ export function ThreadPane({ parentId, channelTitle, byId, people, canPost, canR
                 canReact={canReact}
               />
             ))}
+            </> : null}
             <div ref={endRef} />
           </>
         )}
       </div>
 
+      {parent && canReact ? <div className="shrink-0 px-3"><TypingIndicator activities={typing.activities} byId={byId} /></div> : null}
       {parent && canPost ? (
         <div className="shrink-0 p-3 pt-0">
           <Composer
             key={parentId}
+            channelId={parent.channel_id}
+            parentId={parentId}
             people={people}
             placeholder="Reply…"
-            onSubmit={({ body, mentions, files }) =>
-              send.mutateAsync({ channelId: parent.channel_id, parentId, body, mentions, files })
-            }
+            onTypingChange={typing.notifyTyping}
+            onRecordingChange={typing.notifyRecording}
+            onSubmit={async ({ body, mentions, files, onUploadProgress }) => {
+              const message = await send.mutateAsync({ channelId: parent.channel_id, parentId, body, mentions, files, onUploadProgress });
+              if (socket?.connected) socket.emit('chat:message:sent', { channelId: parent.channel_id, parentId, messageId: message.id });
+            }}
           />
         </div>
       ) : null}
