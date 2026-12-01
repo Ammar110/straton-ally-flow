@@ -18,6 +18,7 @@ import {
   useMessageSearch,
   useMyChannels,
   useOpenDm,
+  useRenameChannel,
 } from '../api';
 import { RichText, channelLabel, dayLabel, isReadOnlyDm, timeLabel } from '../format';
 import { PersonAvatar } from './PersonAvatar';
@@ -106,7 +107,18 @@ export function PeoplePicker({
   );
 }
 
-// ---------------------------------------------------------------- new channel
+// ---------------------------------------------------------------- new / rename channel
+
+export function channelSlug(name: string) {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-_]/g, '')
+    .replace(/[\s_]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
 
 export function NewChannelDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
@@ -117,13 +129,7 @@ export function NewChannelDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [isPrivate, setIsPrivate] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
 
-  const slug = name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9\s-_]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .slice(0, 60);
+  const slug = channelSlug(name);
 
   const reset = () => {
     setName('');
@@ -197,6 +203,87 @@ export function NewChannelDialog({ open, onOpenChange }: { open: boolean; onOpen
             </Button>
             <Button type="submit" disabled={!slug || create.isPending}>
               {create.isPending ? 'Creating…' : 'Create channel'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function RenameChannelDialog({
+  channelId,
+  currentName,
+  isPrivate,
+  open,
+  onOpenChange,
+}: {
+  channelId: string;
+  currentName: string;
+  isPrivate: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const rename = useRenameChannel();
+  const [name, setName] = useState(currentName);
+
+  useEffect(() => {
+    if (open) setName(currentName);
+  }, [open, currentName]);
+
+  const slug = channelSlug(name);
+  const unchanged = !slug || slug === currentName;
+
+  const submit = async () => {
+    if (unchanged || rename.isPending) return;
+    try {
+      await rename.mutateAsync({ channelId, name: slug });
+      toast.success(`Channel renamed to #${slug}`);
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[440px]">
+        <DialogHeader>
+          <DialogTitle>Rename channel</DialogTitle>
+          <DialogDescription>Keep channel names short and lowercase. Everyone in the channel sees the new name.</DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="rename-channel-name">Name</Label>
+            <div className="relative">
+              {isPrivate ? (
+                <Lock className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              ) : (
+                <Hash className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              )}
+              <Input
+                id="rename-channel-name"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. marketing"
+                className="pl-8"
+              />
+            </div>
+            {name && slug && slug !== name ? <p className="text-[12px] text-muted-foreground">Will be saved as #{slug}</p> : null}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={unchanged || rename.isPending}>
+              {rename.isPending ? 'Saving…' : 'Save name'}
             </Button>
           </DialogFooter>
         </form>

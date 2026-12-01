@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pin, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pencil, Pin, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -26,8 +26,9 @@ import { activityLabel, activityPriority } from './activity-format';
 import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
 import { useChatActivities, useChatSocket, useTypingRoom } from './useChatSocket';
-import { Composer } from './components/Composer';
-import { AddMembersDialog, ChatDialogsHost, openChatDialog } from './components/dialogs';
+import { Composer, type ComposerHandle } from './components/Composer';
+import { AddMembersDialog, ChatDialogsHost, RenameChannelDialog, openChatDialog } from './components/dialogs';
+import { FileDropOverlay, useFileDropZone } from './components/FileDropOverlay';
 import { MessageList } from './components/MessageList';
 import { PersonAvatar } from './components/PersonAvatar';
 import { ThreadPane } from './components/ThreadPane';
@@ -35,6 +36,7 @@ import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
 import { PinnedMessagesDialog } from './components/MessageToolsDialogs';
 import { useHuddleStatus, type HuddleTarget } from './huddle-api';
+import { useDriveStatus } from '@/features/drive/api';
 
 const HuddleSession = lazy(() => import('./Huddle').then((module) => ({ default: module.HuddleSession })));
 
@@ -124,6 +126,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const updateMembership = useUpdateMembership();
   const [addOpen, setAddOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('messages');
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
 
@@ -134,9 +137,15 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const dmMembersReady = !isDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
   const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
   const huddleStatus = useHuddleStatus(channelId, isMember);
+  const driveStatus = useDriveStatus();
+  const composerRef = useRef<ComposerHandle>(null);
   const invitedRoomSid = searchParams.get('huddle') === 'join' ? searchParams.get('room') : null;
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && dmMembersReady && !inactiveDm && (meta?.posting_policy !== 'managers' || isPrivileged);
+  const dropZone = useFileDropZone({
+    enabled: activeTab === 'messages' && canPost,
+    onDropFiles: (dropped) => composerRef.current?.addFiles(dropped),
+  });
   const isOwner = summary?.role === 'owner' || user?.accessRole === 'admin';
   const typing = useTypingRoom(socket, channelId, null, user?.id, isMember);
 
@@ -231,7 +240,8 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   return (
     <div className="flex h-full min-h-0">
       {pinsOpen ? <PinnedMessagesDialog channelId={channelId} onClose={() => setPinsOpen(false)} /> : null}
-      <section className="flex min-w-0 flex-1 flex-col" aria-label={title}>
+      <section className="relative flex min-w-0 flex-1 flex-col" aria-label={title} {...dropZone.dropProps}>
+        <FileDropOverlay visible={dropZone.dragging} target={`${prefix}${title}`} maxFileBytes={driveStatus.data?.maxFileBytes} />
         {/* channel header */}
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
           {isDm ? (
@@ -341,6 +351,11 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
                 >
                   <Link2 className="mr-2 h-4 w-4" /> Copy link
                 </DropdownMenuItem>
+                {!isDm && user?.accessRole === 'admin' ? (
+                  <DropdownMenuItem onSelect={() => setRenameOpen(true)}>
+                    <Pencil className="mr-2 h-4 w-4" /> Rename channel
+                  </DropdownMenuItem>
+                ) : null}
                 {isMember && !isDm && !meta.is_default ? (
                   <>
                     <DropdownMenuSeparator />
@@ -392,9 +407,11 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           {isMember && dmMembersReady && !inactiveDm ? <TypingIndicator activities={typing.activities} byId={byId} /> : null}
           {canPost ? (
             <Composer
+              ref={composerRef}
               key={channelId}
               channelId={channelId}
               people={people}
+              maxFileBytes={driveStatus.data?.maxFileBytes}
               placeholder={`Message ${prefix}${title}`}
               onTypingChange={typing.notifyTyping}
               onRecordingChange={typing.notifyRecording}
@@ -444,12 +461,22 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           canPost={canPost}
           canReact={isMember && dmMembersReady && !inactiveDm}
           readOnly={isDm && (!dmMembersReady || inactiveDm)}
+          maxFileBytes={driveStatus.data?.maxFileBytes}
           onClose={closeThread}
         />
       ) : null}
 
       {isOwner && !isDm ? (
         <AddMembersDialog channelId={channelId} existing={memberIds} open={addOpen} onOpenChange={setAddOpen} />
+      ) : null}
+      {!isDm && user?.accessRole === 'admin' && meta.name ? (
+        <RenameChannelDialog
+          channelId={channelId}
+          currentName={meta.name}
+          isPrivate={meta.kind === 'private'}
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+        />
       ) : null}
     </div>
   );

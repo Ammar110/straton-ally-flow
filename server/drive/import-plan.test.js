@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { checkFile, cleanName, parseOldDate, parseUserMap, planImport } from './import-plan.js';
+import { checkFile, cleanName, legacyFileFromMessage, parseOldDate, parseUserMap, planImport } from './import-plan.js';
 
 describe('import helpers', () => {
   it('makes names acceptable', () => {
@@ -69,5 +69,21 @@ describe('checkFile', () => {
   });
   it('accepts compressed images with their real size', () => {
     expect(checkFile(file, { location: { size: 3, compressedPhoto: true }, caption: 'a.pdf' })).toMatchObject({ ok: true, size: 3, mime_type: 'image/jpeg', compressed: true });
+  });
+});
+
+describe('legacy Saved Messages discovery', () => {
+  const id = '123e4567-e89b-42d3-a456-426614174000';
+  const message = { messageId: 42, caption: 'report.pdf', storedName: `${id}_report.pdf`, size: 123, mimeType: 'application/pdf', createdAt: '2026-01-01T00:00:00Z' };
+
+  it('recognizes direct and chunked uploads from the old app', () => {
+    expect(legacyFileFromMessage(message)).toMatchObject({ name: 'report.pdf', size: 123, message_id: 42, uploaded_by: 'Old drive' });
+    expect(legacyFileFromMessage({ ...message, messageId: 43, storedName: `chunked_${id}.part` })).toMatchObject({ name: 'report.pdf', message_id: 43 });
+  });
+
+  it('does not sweep unrelated Saved Messages', () => {
+    expect(legacyFileFromMessage({ ...message, storedName: 'report.pdf' })).toBeNull();
+    expect(legacyFileFromMessage({ ...message, storedName: `${id}_private.pdf` })).toBeNull();
+    expect(legacyFileFromMessage({ ...message, caption: '' })).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
+import { useRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Composer } from '@/features/chat/components/Composer';
+import { Composer, type ComposerHandle } from '@/features/chat/components/Composer';
+import { FileDropOverlay, useFileDropZone } from '@/features/chat/components/FileDropOverlay';
 
 vi.mock('@/features/chat/api', () => ({
   useScheduledMessages: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
@@ -94,5 +96,56 @@ describe('chat composer', () => {
       if (revokeObjectURL) Object.defineProperty(URL, 'revokeObjectURL', revokeObjectURL);
       else delete (URL as typeof URL & { revokeObjectURL?: typeof URL.revokeObjectURL }).revokeObjectURL;
     }
+  });
+
+  it('allows chat attachments larger than 25 MB and respects maxFileBytes when provided', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const { container, rerender } = render(<Composer people={[]} placeholder="Message team" onSubmit={onSubmit} autoFocus={false} />);
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const thirtyMb = new File(['x'], 'presentation.pdf', { type: 'application/pdf' });
+    Object.defineProperty(thirtyMb, 'size', { value: 30 * 1024 * 1024 });
+
+    fireEvent.change(fileInput, { target: { files: [thirtyMb] } });
+    expect(screen.getByText('presentation.pdf')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ files: [thirtyMb] }));
+
+    const tooBig = new File(['x'], 'archive.zip', { type: 'application/zip' });
+    Object.defineProperty(tooBig, 'size', { value: 60 * 1024 * 1024 });
+    rerender(<Composer people={[]} placeholder="Message team" onSubmit={onSubmit} maxFileBytes={50 * 1024 * 1024} autoFocus={false} />);
+    fireEvent.change(fileInput, { target: { files: [tooBig] } });
+    expect(screen.queryByText('archive.zip')).not.toBeInTheDocument();
+  });
+
+  it('shows a chat drop overlay when dragging files anywhere in chat and attaches dropped files to the composer', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    function ChatDropHarness() {
+      const ref = useRef<ComposerHandle>(null);
+      const dropZone = useFileDropZone({ enabled: true, onDropFiles: (files) => ref.current?.addFiles(files) });
+      return (
+        <section aria-label="general" {...dropZone.dropProps}>
+          <FileDropOverlay visible={dropZone.dragging} target="#general" />
+          <div>Message history</div>
+          <Composer ref={ref} people={[]} placeholder="Message #general" onSubmit={onSubmit} autoFocus={false} />
+        </section>
+      );
+    }
+
+    render(<ChatDropHarness />);
+    const section = screen.getByRole('region', { name: 'general' });
+
+    fireEvent.dragEnter(section, { dataTransfer: { types: ['text/plain'] } });
+    expect(screen.queryByText('Drop to upload to #general')).not.toBeInTheDocument();
+
+    const dropped = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.dragEnter(section, { dataTransfer: { types: ['Files'] } });
+    expect(screen.getByText('Drop to upload to #general')).toBeInTheDocument();
+
+    fireEvent.drop(screen.getByText('Message history'), { dataTransfer: { types: ['Files'], files: [dropped] } });
+    expect(screen.queryByText('Drop to upload to #general')).not.toBeInTheDocument();
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ files: [dropped] }));
   });
 });

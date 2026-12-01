@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } 
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import {
-  AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Download, Eye, FolderOpen, FolderPlus, LayoutGrid, Link2, List, MoreHorizontal, MoveRight, Pencil, Search, Settings2, Trash2, Upload,
+  AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Download, Eye, FolderOpen, FolderPlus, LayoutGrid, Link2, List, LockKeyhole, MoreHorizontal, MoveRight, Pencil, Search, Settings2, Trash2, Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -10,8 +10,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from '@/components/ui/input';
 import { useDirectory } from '@/features/chat/api';
 import { cn } from '@/lib/utils';
-import { useDrive, useDriveStatus, useFiles, useFolders, useFolderSizes, useItemMutations } from './api';
+import { useDrive, useDriveStatus, useFiles, useFolders, useFolderSizes, useItemMutations, useLockDrive } from './api';
 import { EmptyState, ItemIcon, RowSkeleton } from './components/bits';
+import { EditLockBanner, LockedDrive } from './components/DriveLock';
 import { DriveSettingsDialog, MoveDialog, NameDialog, ShareDialog, errorText } from './components/dialogs';
 import { PreviewDialog, startDownload } from './components/PreviewDialog';
 import { buildEntries, canEdit as roleCanEdit, canManage, driveHref, folderPath, formatSize, type Entry, type Sort, type SortKey } from './lib';
@@ -44,6 +45,7 @@ export default function DrivePage() {
       </div>
     );
   }
+  if (drive.locked && drive.password_scope === 'open') return <LockedDrive drive={drive} />;
   return <Browser key={`${driveId}:${folderId ?? ''}`} drive={drive} folderId={folderId ?? null} />;
 }
 
@@ -54,6 +56,7 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
   const files = useFiles(drive.id, folderId);
   const { data: sizes } = useFolderSizes(drive.id);
   const status = useDriveStatus();
+  const lockDrive = useLockDrive(drive.id);
   const { createFolder, rename, trash, restore } = useItemMutations(drive.id);
   const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list'));
   const [sort, setSort] = useState<Sort>({ key: 'name', desc: false });
@@ -248,6 +251,23 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
               </button>
             ))}
           </div>
+          {drive.unlocked_until && !drive.locked && drive.password_scope ? (
+            <button
+              type="button"
+              aria-label="Lock drive"
+              title="Lock drive now"
+              disabled={lockDrive.isPending}
+              onClick={() =>
+                lockDrive.mutate(undefined, {
+                  onSuccess: () => toast.success('Drive locked'),
+                  onError: (e) => toast.error(errorText(e)),
+                })
+              }
+              className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <LockKeyhole className="h-4 w-4" />
+            </button>
+          ) : null}
           {canManage(drive.my_role) ? (
             <button
               type="button"
@@ -284,6 +304,7 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
       </div>
 
       <div className="flex-1 p-4">
+        <EditLockBanner drive={drive} />
         {status.isError || status.data?.connected === false ? (
           <div role="alert" className="mb-3 flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[13px]">
             <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden />

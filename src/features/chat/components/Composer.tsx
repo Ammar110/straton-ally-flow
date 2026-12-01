@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -33,8 +34,11 @@ const ASSISTANT_PERSON: DirectoryPerson = {
   status: 'active',
 };
 
-const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MENTION_QUERY = /(^|\s)@([^\s@][^@\n]{0,30})?$/;
+
+export interface ComposerHandle {
+  addFiles: (list: FileList | File[]) => void;
+}
 
 export interface ComposerSubmit {
   body: string;
@@ -56,11 +60,12 @@ interface ComposerProps {
   compact?: boolean;
   channelId?: string;
   parentId?: string | null;
+  maxFileBytes?: number;
   onTypingChange?: (active: boolean) => void;
   onRecordingChange?: (kind: 'audio' | 'video' | null) => void;
 }
 
-export function Composer({
+export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer({
   people,
   placeholder,
   onSubmit,
@@ -73,9 +78,10 @@ export function Composer({
   compact,
   channelId,
   parentId,
+  maxFileBytes = Infinity,
   onTypingChange,
   onRecordingChange,
-}: ComposerProps) {
+}, ref) {
   const [text, setText] = useState(initialText);
   const [files, setFiles] = useState<File[]>([]);
   const [picked, setPicked] = useState(() => new Map(initialPicked.map((p) => [p.user_id, p])));
@@ -190,14 +196,19 @@ export function Composer({
         toast.error(`${file.name} is empty`);
         continue;
       }
-      if (file.size > MAX_FILE_BYTES) {
-        toast.error(`${file.name} is larger than 25 MB`);
+      if (Number.isFinite(maxFileBytes) && file.size > maxFileBytes) {
+        toast.error(`${file.name} is larger than ${formatBytes(maxFileBytes)}`);
         continue;
       }
       next.push(file);
     }
-    setFiles((prev) => [...prev, ...next].slice(0, 10));
+    if (next.length > 0) {
+      setFiles((prev) => [...prev, ...next].slice(0, 10));
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
   };
+
+  useImperativeHandle(ref, () => ({ addFiles }));
 
   const applyResult = (result: FormatResult) => {
     setText(result.text);
@@ -249,9 +260,9 @@ export function Composer({
       discardRecordingRef.current = false;
       recorder.ondataavailable = (event) => {
         if (event.data.size) chunksRef.current.push(event.data);
-        if (chunksRef.current.reduce((total, chunk) => total + chunk.size, 0) > MAX_FILE_BYTES) {
+        if (Number.isFinite(maxFileBytes) && chunksRef.current.reduce((total, chunk) => total + chunk.size, 0) > maxFileBytes) {
           discardRecordingRef.current = true;
-          toast.error('Recording reached the 25 MB attachment limit');
+          toast.error(`Recording reached the ${formatBytes(maxFileBytes)} attachment limit`);
           if (recorder.state === 'recording') recorder.stop();
         }
       };
@@ -690,7 +701,7 @@ export function Composer({
       </Dialog>
     </div>
   );
-}
+});
 
 const ComposerIconButton = forwardRef<HTMLButtonElement, { label: string; children: ReactNode } & ComponentProps<'button'>>(
   ({ label, children, ...props }, ref) => (

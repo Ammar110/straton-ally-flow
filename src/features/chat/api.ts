@@ -515,6 +515,24 @@ export function useCreateChannel() {
   });
 }
 
+export function useRenameChannel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ channelId, name }: { channelId: string; name: string }) => {
+      const result = await db.from('channels').update({ name }).eq('id', channelId);
+      if (result.error?.code === '23505') {
+        throw new Error('A channel with that name already exists.');
+      }
+      unwrap(result);
+    },
+    onSuccess: (_data, { channelId }) => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.channels() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.channel(channelId) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.browse() });
+    },
+  });
+}
+
 export function useJoinChannel() {
   const queryClient = useQueryClient();
   const { user } = useAuth();

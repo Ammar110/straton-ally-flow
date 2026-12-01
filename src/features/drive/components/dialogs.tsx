@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Copy, Folder, HardDrive, Link2Off, Trash2 } from 'lucide-react';
+import { Check, Copy, Folder, HardDrive, KeyRound, Link2Off, Trash2 } from 'lucide-react';
 import { format, formatDistanceToNowStrict, parseISO } from 'date-fns';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -12,10 +12,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
+import { usePermissions } from '@/hooks/usePermissions';
 import { useDirectory } from '@/features/chat/api';
 import { PeoplePicker } from '@/features/chat/components/dialogs';
 import { PersonAvatar } from '@/features/chat/components/PersonAvatar';
-import { useCreateDrive, useDriveMutations, useItemMutations, useMembers, useShareMutations, useShares } from '../api';
+import { useCreateDrive, useDriveMutations, useDrivePasswordMutations, useItemMutations, useMembers, useShareMutations, useShares } from '../api';
 import { DEFAULT_ROLE_LABEL, ROLE_LABEL, flattenFolders } from '../lib';
 import type { DefaultRole, Drive, DriveFile, DriveFolder, DriveRole, ItemKind } from '../types';
 
@@ -413,6 +414,8 @@ export function NewDriveDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 // ---------------------------------------------------------------- settings and members
 
 export function DriveSettingsDialog({ drive, onClose }: { drive: Drive; onClose: () => void }) {
+  const { role } = usePermissions();
+  const canSetPassword = role === 'admin' && Boolean(drive.department_id);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[520px]">
@@ -424,6 +427,7 @@ export function DriveSettingsDialog({ drive, onClose }: { drive: Drive; onClose:
           <TabsList>
             <TabsTrigger value="members">Members</TabsTrigger>
             <TabsTrigger value="general">General</TabsTrigger>
+            {canSetPassword ? <TabsTrigger value="security">Security</TabsTrigger> : null}
           </TabsList>
           <TabsContent value="members">
             <MembersTab drive={drive} />
@@ -431,6 +435,11 @@ export function DriveSettingsDialog({ drive, onClose }: { drive: Drive; onClose:
           <TabsContent value="general">
             <GeneralTab drive={drive} onClose={onClose} />
           </TabsContent>
+          {canSetPassword ? (
+            <TabsContent value="security">
+              <SecurityTab drive={drive} />
+            </TabsContent>
+          ) : null}
         </Tabs>
       </DialogContent>
     </Dialog>
@@ -515,6 +524,11 @@ function MembersTab({ drive }: { drive: Drive }) {
         Viewers read and download. Editors also upload, organize, share links and write notes. Managers also control members, settings and
         restoring.
       </p>
+      {drive.department_id ? (
+        <p className="rounded-md bg-muted/60 px-3 py-2 text-[12px] text-muted-foreground">
+          Active people assigned to this department are editors automatically. Explicit roles above still override that default.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -537,14 +551,15 @@ function GeneralTab({ drive, onClose }: { drive: Drive; onClose: () => void }) {
     >
       <div className="space-y-1.5">
         <Label htmlFor="drive-settings-name">Name</Label>
-        <Input id="drive-settings-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
+        <Input id="drive-settings-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} disabled={Boolean(drive.department_id)} />
+        {drive.department_id ? <p className="text-[12px] text-muted-foreground">Rename the department to rename this drive.</p> : null}
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="drive-settings-description">Description</Label>
         <Textarea id="drive-settings-description" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} />
       </div>
       <div className="flex justify-between gap-2">
-        {drive.is_company ? (
+        {drive.is_company || drive.department_id ? (
           <span />
         ) : (
           <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => setConfirming(true)}>
@@ -568,6 +583,88 @@ function GeneralTab({ drive, onClose }: { drive: Drive; onClose: () => void }) {
           Only an empty drive can be deleted. Its notes and member list are removed too. This can't be undone.
         </ConfirmDialog>
       ) : null}
+    </form>
+  );
+}
+
+function SecurityTab({ drive }: { drive: Drive }) {
+  const { setPassword, removePassword } = useDrivePasswordMutations(drive.id);
+  const [password, setPasswordValue] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [scope, setScope] = useState<'open' | 'edit'>(drive.password_scope ?? 'open');
+  const hasPassword = Boolean(drive.password_scope);
+  const mismatch = confirm.length > 0 && password !== confirm;
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (password.length < 8 || password !== confirm || setPassword.isPending) return;
+    setPassword.mutate(
+      { password, scope },
+      {
+        onSuccess: () => {
+          setPasswordValue('');
+          setConfirm('');
+          toast.success(hasPassword ? 'Drive password changed' : 'Drive password added');
+        },
+        onError,
+      },
+    );
+  };
+
+  return (
+    <form className="space-y-4 pt-2" onSubmit={submit}>
+      <div className="rounded-md border border-border bg-muted/30 p-3">
+        <div className="flex items-center gap-2 text-[13px] font-medium"><KeyRound className="h-4 w-4 text-primary" aria-hidden />Department drive password</div>
+        <p className="mt-1 text-[12px] text-muted-foreground">
+          {hasPassword ? `A password currently protects ${drive.password_scope === 'open' ? 'opening this drive' : 'changes to this drive'}.` : 'No password is set. Department access still follows Flow permissions.'}
+          {' '}Admins are never prompted.
+        </p>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="drive-password-scope">Protect</Label>
+        <Select value={scope} onValueChange={(value) => setScope(value as 'open' | 'edit')}>
+          <SelectTrigger id="drive-password-scope" className="h-9"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="open">Opening and viewing</SelectItem>
+            <SelectItem value="edit">Editing only</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="drive-password">{hasPassword ? 'New password' : 'Password'}</Label>
+        <Input id="drive-password" type="password" autoComplete="new-password" value={password} onChange={(event) => setPasswordValue(event.target.value)} minLength={8} maxLength={128} />
+        <p className="text-[12px] text-muted-foreground">8–128 characters. A successful entry lasts 8 hours.</p>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="drive-password-confirm">Confirm password</Label>
+        <Input id="drive-password-confirm" type="password" autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} maxLength={128} aria-invalid={mismatch} />
+        {mismatch ? <p className="text-[12px] text-destructive">The passwords do not match.</p> : null}
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        {hasPassword ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-destructive"
+            disabled={removePassword.isPending}
+            onClick={() =>
+              removePassword.mutate(undefined, {
+                onSuccess: () => {
+                  setScope('open');
+                  toast.success('Drive password removed');
+                },
+                onError,
+              })
+            }
+          >
+            Remove password
+          </Button>
+        ) : <span />}
+        <Button type="submit" size="sm" disabled={password.length < 8 || password !== confirm || setPassword.isPending}>
+          {hasPassword ? 'Change password' : 'Add password'}
+        </Button>
+      </div>
     </form>
   );
 }

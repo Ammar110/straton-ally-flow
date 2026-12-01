@@ -5,7 +5,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useSendMessage, useThread } from '../api';
 import { useTypingRoom } from '../useChatSocket';
 import type { ChatMessage, DirectoryPerson } from '../types';
-import { Composer } from './Composer';
+import { Composer, type ComposerHandle } from './Composer';
+import { FileDropOverlay, useFileDropZone } from './FileDropOverlay';
 import { MessageItem } from './MessageItem';
 import { shouldGroup } from './MessageList';
 import { TypingIndicator } from './TypingIndicator';
@@ -20,17 +21,23 @@ interface ThreadPaneProps {
   canPost: boolean;
   canReact: boolean;
   readOnly?: boolean;
+  maxFileBytes?: number;
   onClose: () => void;
 }
 
-export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, onClose }: ThreadPaneProps) {
+export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, maxFileBytes, onClose }: ThreadPaneProps) {
   const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
   const endRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<ComposerHandle>(null);
   const replies = thread.data?.replies ?? [];
   const parent = thread.data?.parent ?? initialParent;
   const typing = useTypingRoom(socket, parent?.channel_id ?? '', parentId, user?.id, Boolean(parent));
+  const dropZone = useFileDropZone({
+    enabled: Boolean(parent && canPost),
+    onDropFiles: (dropped) => composerRef.current?.addFiles(dropped),
+  });
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' });
@@ -47,8 +54,10 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
   return (
     <aside
       aria-label="Thread"
-      className="fixed inset-0 z-40 flex flex-col bg-background md:static md:z-auto md:w-[380px] md:shrink-0 md:border-l md:border-border"
+      className="fixed inset-0 z-40 flex flex-col bg-background md:relative md:inset-auto md:z-auto md:w-[380px] md:shrink-0 md:border-l md:border-border"
+      {...dropZone.dropProps}
     >
+      <FileDropOverlay visible={dropZone.dragging} target={`thread in ${channelTitle}`} maxFileBytes={maxFileBytes} />
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
         <div className="min-w-0">
           <h2 className="text-[13px] font-semibold">Thread</h2>
@@ -109,10 +118,12 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
       {parent && canPost ? (
         <div className="shrink-0 p-3 pt-0">
           <Composer
+            ref={composerRef}
             key={parentId}
             channelId={parent.channel_id}
             parentId={parentId}
             people={people}
+            maxFileBytes={maxFileBytes}
             placeholder="Reply…"
             onTypingChange={typing.notifyTyping}
             onRecordingChange={typing.notifyRecording}
