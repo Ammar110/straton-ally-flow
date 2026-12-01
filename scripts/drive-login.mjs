@@ -8,10 +8,11 @@ import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { tl } from '@mtcute/node';
+import { SAVED_MESSAGES } from '../server/drive/config.js';
+import { storageChannel } from '../server/drive/login.js';
 import { newTelegramClient } from '../server/drive/telegram.js';
 
 const OUT = '.env.drive';
-const CHANNEL_TITLE = 'Flow Drive storage';
 
 if (existsSync(OUT)) {
   console.error(`${OUT} already exists. It may hold your only copy of DRIVE_ENCRYPTION_KEY, so it is never overwritten.`);
@@ -61,15 +62,10 @@ try {
   if (channelId && accessHash) {
     console.log('Keeping the storage channel from your environment variables.');
   } else {
-    const updates = await client.call({
-      _: 'channels.createChannel', broadcast: true, title: CHANNEL_TITLE,
-      about: 'File storage for Flow. Do not delete messages here: they are the files.',
-    });
-    const channel = updates.chats?.find((c) => c._ === 'channel');
-    if (!channel?.accessHash) throw new Error('Telegram did not return the new channel.');
-    channelId = String(channel.id);
-    accessHash = channel.accessHash.toString();
-    console.log(`Created the private channel "${CHANNEL_TITLE}".`);
+    ({ id: channelId, accessHash } = await storageChannel(client, null));
+    console.log(channelId === SAVED_MESSAGES
+      ? "Telegram doesn't let this account create a channel. Files will be kept in its Saved Messages."
+      : 'Created the private channel "Flow Drive storage".');
   }
 
   const lines = [

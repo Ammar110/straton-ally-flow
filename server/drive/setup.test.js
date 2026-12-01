@@ -19,10 +19,10 @@ const ENV = { DRIVE_ENABLED: 'true', VITE_SUPABASE_URL: 'http://x', SUPABASE_SER
 function fakeTelegram() {
   const world = {
     me: { id: 77, displayName: 'Company', isPremium: false }, password: null, code: '12345', channels: new Map(), sessions: new Map(),
-    open: 0, maxOpen: 0, badProxies: new Set(), loggedOut: [], clients: [], createdChannels: 0,
+    messages: new Map(), refuseChannel: null, refuseUpload: false, open: 0, maxOpen: 0, badProxies: new Set(), loggedOut: [], clients: [], createdChannels: 0,
   };
   world.createClient = (options) => {
-    const c = { options, session: null, isOpen: false, calls: [] };
+    const c = { options, session: null, isOpen: false, calls: [], parts: new Map() };
     world.clients.push(c);
     return Object.assign(c, {
       async connect() {
@@ -62,6 +62,7 @@ function fakeTelegram() {
       async call(request) {
         c.calls.push(request._);
         if (request._ === 'channels.createChannel') {
+          if (world.refuseChannel) throw rpcError(...world.refuseChannel);
           world.createdChannels += 1;
           const chat = { _: 'channel', id: 5000 + world.createdChannels, accessHash: Long.fromString('-77') };
           world.channels.set(chat.id, c.me.id);
@@ -72,6 +73,24 @@ function fakeTelegram() {
           if (world.channels.get(channelId) !== c.me.id) throw rpcError('CHANNEL_INVALID');
           return { chats: [{ _: 'channel', id: channelId }] };
         }
+        if (request._ === 'upload.saveFilePart') return world.refuseUpload ? Promise.reject(rpcError('CHAT_WRITE_FORBIDDEN', 403)) : Boolean(c.parts.set(request.filePart, Buffer.from(request.bytes)));
+        if (request._ === 'messages.sendMedia') {
+          const id = world.messages.size + 1;
+          world.messages.set(id, { peer: request.peer._, bytes: Buffer.concat([...c.parts.values()]) });
+          c.parts.clear();
+          return { updates: [{ _: 'updateMessageID', id, randomId: request.randomId }] };
+        }
+        if (request._ === 'channels.getMessages' || request._ === 'messages.getMessages') {
+          const { id } = request.id[0];
+          const m = world.messages.get(id);
+          if (!m || (m.peer === 'inputPeerSelf') !== (request._ === 'messages.getMessages')) return { messages: [] };
+          return { messages: [{
+            _: 'message', id, peerId: { _: 'peerUser', userId: world.sessions.get(c.session).id },
+            media: { _: 'messageMediaDocument', document: { _: 'document', id: Long.ONE, accessHash: Long.ONE, fileReference: new Uint8Array([1]), size: m.bytes.length, dcId: 2, message: id } },
+          }] };
+        }
+        if (request._ === 'upload.getFile') return { _: 'upload.file', bytes: [...world.messages.values()].at(-1).bytes.subarray(request.offset, request.offset + request.limit) };
+        if (/deleteMessages$/.test(request._)) request.id.forEach((id) => world.messages.delete(id));
         if (request._ === 'auth.logOut') world.loggedOut.push(c.me?.id ?? null);
         return null;
       },
@@ -145,13 +164,52 @@ describe('storage connection form', () => {
     const sent = await req('/setup/code', FORM);
     expect([sent.status, sent.body.sentTo]).toEqual([200, 'app']);
     expect(tg.clients.at(-1)).toMatchObject({ phone: '+923001234567', options: { apiId: 123, apiHash: HASH, proxy: null } });
-    expect((await req('/setup/sign-in', { loginId: sent.body.loginId, code: '12 345' })).body).toEqual({ done: true });
+    expect((await req('/setup/sign-in', { loginId: sent.body.loginId, code: '12 345' })).body).toEqual({ done: true, warning: null });
 
     expect((await req('/status')).body).toMatchObject({ enabled: true, connected: true });
     expect((await req('/setup')).body).toMatchObject({ connected: true, account: 'Company', phone: '+92••••••••67', apiId: 123, proxy: null, sharedKey: false });
     expect(db.saved).toMatchObject({ account_id: '77', channel_id: '5001', channel_access_hash: '-77' });
     expect([tg.createdChannels, tg.open, tg.maxOpen, tg.loggedOut]).toEqual([1, 1, 1, []]); // never two connections at once
     expect(lines.join('\n')).toContain('connected to Telegram');
+  });
+
+  it.each([['USER_RESTRICTED', 403], ['CHANNELS_TOO_MUCH', 400]])('keeps files in Saved Messages when Telegram refuses a channel (%s)', async (...refusal) => {
+    const tg = fakeTelegram();
+    tg.refuseChannel = refusal;
+    const one = await boot({ tg });
+    expect((await one.signIn()).body).toEqual({ done: true, warning: null });
+    expect((await one.req('/setup')).body).toMatchObject({ connected: true, savedMessages: true, problem: null });
+    expect(one.db.saved).toMatchObject({ channel_id: '0', channel_access_hash: '0' });
+    expect([tg.loggedOut, tg.messages.size]).toEqual([[], 0]); // still signed in, and the test file is gone
+    const calls = tg.clients.at(-1).calls;
+    expect(calls).toContain('messages.sendMedia');
+    expect(calls.filter((c) => c.startsWith('channels.'))).toEqual([]);
+
+    // It stays there, also once Telegram would allow a channel again.
+    tg.refuseChannel = null;
+    one.db.hasFiles = true;
+    expect((await one.signIn()).body).toEqual({ done: true, warning: null });
+    expect([one.db.saved.channel_id, tg.createdChannels]).toEqual(['0', 0]);
+    const two = await boot({ tg, db: one.db });
+    expect((await two.req('/status')).body.connected).toBe(true);
+  });
+
+  it.each([['FLOOD_WAIT_%d', 420], ['AUTH_KEY_UNREGISTERED', 401], ['INTERNAL', 500]])('does not settle for Saved Messages because of a passing problem (%s)', async (...refusal) => {
+    const { tg, db, signIn } = await boot();
+    tg.refuseChannel = refusal;
+    expect((await signIn()).status).toBe(400);
+    expect(db.saved).toBeNull();
+    tg.refuseChannel = null;
+    expect((await signIn()).body.done).toBe(true);
+    expect(db.saved.channel_id).toBe('5001');
+  });
+
+  it('says so when the account is connected but cannot store files', async () => {
+    const { tg, req, signIn } = await boot();
+    tg.refuseUpload = true;
+    const { body } = await signIn();
+    expect([body.done, body.warning]).toEqual([true, expect.stringContaining('storing a test file failed')]);
+    expect((await req('/setup')).body.connected).toBe(true);
   });
 
   it('asks for the two-step password when the account has one', async () => {
@@ -161,7 +219,7 @@ describe('storage connection form', () => {
     expect((await req('/setup/password', { loginId, password: 'two step' })).body.error).toContain('code first');
     expect((await req('/setup/sign-in', { loginId, code: '12345' })).body).toEqual({ needsPassword: true });
     expect((await req('/setup/password', { loginId, password: 'wrong' }))).toMatchObject({ status: 400, body: { error: 'That password is not correct.' } });
-    expect((await req('/setup/password', { loginId, password: 'two step' })).body).toEqual({ done: true });
+    expect((await req('/setup/password', { loginId, password: 'two step' })).body).toEqual({ done: true, warning: null });
     expect((await req('/status')).body.connected).toBe(true);
   });
 
@@ -169,7 +227,7 @@ describe('storage connection form', () => {
     const { req } = await boot();
     const { loginId } = (await req('/setup/code', FORM)).body;
     expect((await req('/setup/sign-in', { loginId, code: '00000' })).body.error).toBe('That code is not correct.');
-    expect((await req('/setup/sign-in', { loginId, code: '12345' })).body).toEqual({ done: true });
+    expect((await req('/setup/sign-in', { loginId, code: '12345' })).body).toEqual({ done: true, warning: null });
     expect((await req('/setup/sign-in', { loginId, code: '12345' })).body.error).toContain('expired');
   });
 
@@ -222,7 +280,7 @@ describe('storage connection form', () => {
     const two = await boot({ env: { ...ENV, SUPABASE_SERVICE_ROLE_KEY: 'sb_secret_two' }, tg: one.tg, db: one.db });
     expect((await two.req('/status')).status).toBe(503);
     expect((await two.req('/setup')).body).toMatchObject({ connected: false, account: 'Company', problem: expect.stringContaining('sign in to Telegram again') });
-    expect((await two.signIn()).body).toEqual({ done: true });
+    expect((await two.signIn()).body).toEqual({ done: true, warning: null });
     expect(one.db.saved).toMatchObject({ file_key: fileKey, channel_id: channelId });
     expect((await two.req('/status')).body.connected).toBe(true);
     expect(one.tg.createdChannels).toBe(1);
@@ -246,7 +304,7 @@ describe('storage connection form', () => {
     await signIn();
     const key = db.saved.file_key;
     tg.me = { id: 88, displayName: 'Second' };
-    expect((await signIn()).body).toEqual({ done: true });
+    expect((await signIn()).body).toEqual({ done: true, warning: null });
     expect(db.saved).toMatchObject({ account_id: '88', channel_id: '5002', file_key: key });
   });
 
@@ -259,7 +317,7 @@ describe('storage connection form', () => {
     tg.channels.set(555, 77);
     const key = 'cd'.repeat(32);
     const two = await boot({ tg, db, env: { ...ENV, DRIVE_ENCRYPTION_KEY: key, TELEGRAM_CHANNEL_ID: '555', TELEGRAM_CHANNEL_ACCESS_HASH: '-9' } });
-    expect((await two.signIn()).body).toEqual({ done: true });
+    expect((await two.signIn()).body).toEqual({ done: true, warning: null });
     expect(db.saved).toMatchObject({ file_key: key, channel_id: '555', channel_access_hash: '-9' });
     const three = await boot({ tg, db, env: { ...ENV, DRIVE_ENCRYPTION_KEY: 'ee'.repeat(32) } });
     expect((await three.req('/status')).status).toBe(503);

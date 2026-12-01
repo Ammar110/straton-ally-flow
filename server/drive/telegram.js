@@ -1,8 +1,9 @@
 // The only place that talks to Telegram. Files are documents in a private
-// channel ("channel"); files imported from the old TelegramDrive are messages
+// channel ("channel"), or in Saved Messages when the account may not create
+// one; files imported from the old TelegramDrive are messages
 // in the account's Saved Messages ("self").
 import { Long, MemoryStorage, MtProxyTcpTransport, SocksProxyTcpTransport, TelegramClient, proxyTransportFromUrl, tl } from '@mtcute/node';
-import { MAX_PARTS, MAX_PARTS_PREMIUM, TELEGRAM_PART_BYTES } from './config.js';
+import { MAX_PARTS, MAX_PARTS_PREMIUM, SAVED_MESSAGES, TELEGRAM_PART_BYTES } from './config.js';
 import { PartsLostError } from './errors.js';
 
 /** Files above this size must use the "big file" upload methods. */
@@ -73,7 +74,7 @@ export function sentMessageId(updates, randomId) {
   const list = updates?.updates ?? (updates?.update ? [updates.update] : []);
   const match = list.find((u) => u._ === 'updateMessageID' && u.randomId.eq(randomId));
   if (match) return match.id;
-  const created = list.find((u) => u._ === 'updateNewChannelMessage');
+  const created = list.find((u) => u._ === 'updateNewChannelMessage' || u._ === 'updateNewMessage');
   if (created?.message?.id) return created.message.id;
   throw new Error('Telegram did not return the new message id');
 }
@@ -135,20 +136,22 @@ export function createTelegram(config, { createClient = newTelegramClient, conne
   }
 
   const channelHash = config.channelAccessHash ? Long.fromString(config.channelAccessHash) : Long.ZERO;
-  const inputPeer = { _: 'inputPeerChannel', channelId: config.channelId, accessHash: channelHash };
+  /** Where new files go. Rows say "channel" either way. */
+  const inSaved = String(config.channelId) === SAVED_MESSAGES;
+  const inputPeer = inSaved ? { _: 'inputPeerSelf' } : { _: 'inputPeerChannel', channelId: config.channelId, accessHash: channelHash };
   const inputChannel = { _: 'inputChannel', channelId: config.channelId, accessHash: channelHash };
 
   async function fetchMessage(peer, messageId) {
     const { selfId } = await ready();
     const id = [{ _: 'inputMessageID', id: messageId }];
     const result =
-      peer === 'channel'
+      peer === 'channel' && !inSaved
         ? await call({ _: 'channels.getMessages', channel: inputChannel, id })
         : await call({ _: 'messages.getMessages', id });
     const message = result.messages?.find((m) => m._ === 'message' && m.id === messageId);
     if (!message) return null;
     // messages.getMessages reads any private chat by id: only ever accept Saved Messages.
-    if (peer === 'self' && !(message.peerId?._ === 'peerUser' && message.peerId.userId === selfId)) return null;
+    if ((peer === 'self' || inSaved) && !(message.peerId?._ === 'peerUser' && message.peerId.userId === selfId)) return null;
     return message;
   }
 
@@ -211,7 +214,7 @@ export function createTelegram(config, { createClient = newTelegramClient, conne
   async function deleteMessage(peer, messageId) {
     // Already gone (or not ours to delete) counts as done.
     if (!(await fetchMessage(peer, messageId))) return;
-    if (peer === 'channel') await call({ _: 'channels.deleteMessages', channel: inputChannel, id: [messageId] });
+    if (peer === 'channel' && !inSaved) await call({ _: 'channels.deleteMessages', channel: inputChannel, id: [messageId] });
     else await call({ _: 'messages.deleteMessages', revoke: true, id: [messageId] });
   }
 
@@ -271,6 +274,8 @@ export function createTelegram(config, { createClient = newTelegramClient, conne
   return {
     ready,
     call,
+    /** True when new files are kept in Saved Messages. */
+    inSaved,
     locate,
     sendPart,
     sendDocument,

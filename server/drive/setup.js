@@ -1,8 +1,10 @@
 // /api/drive/setup: the storage connection form. Admins only.
+import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { tl } from '@mtcute/node';
 import { createRateLimiter } from './http.js';
-import { SetupError, createLogins, explain, maskPhone, readProxy, readSignIn, storageChannel } from './login.js';
+import { readBytes, storeBytes } from './ingest.js';
+import { SetupError, createLogins, explain, maskPhone, readProxy, readSignIn, storageChannel, withTimeout } from './login.js';
 import { channelFor, fileKeyFor, isLegacyKey, loadSettings, seal } from './settings.js';
 import { StoreError } from './store.js';
 
@@ -47,6 +49,7 @@ export function createSetupRouter({ base, env, store, createClient, current, rel
       mode: 'form',
       connected: status?.connected ?? false,
       premium: status?.isPremium ?? false,
+      savedMessages: telegram?.inSaved ?? false,
       problem: telegram ? (status.lastError ?? null) : settings.saved ? config.reason : null,
       account: settings.saved?.account_name ?? null,
       hasFiles: settings.has_files,
@@ -101,11 +104,32 @@ export function createSetupRouter({ base, env, store, createClient, current, rel
       }
     });
 
+    /** Stores, reads back and removes a small file, so a problem shows now and not at somebody's first upload. */
+    const storageProblem = async () => {
+      const { telegram, config } = current();
+      if (!telegram) return config.reason;
+      const { encryptionKey } = config;
+      const bytes = randomBytes(2048);
+      const test = async () => {
+        const stored = await storeBytes({ telegram, encryptionKey, bytes, caption: `flow-drive-check-${Date.now()}` });
+        const back = await readBytes({ telegram, encryptionKey, ...stored });
+        await telegram.deleteMessage('channel', stored.messageId);
+        if (!back?.equals(bytes)) throw new SetupError('The test file came back different.');
+      };
+      try {
+        await withTimeout(test(), 90_000, 'Telegram did not answer in time.');
+        return null;
+      } catch (error) {
+        log.error('Drive: the storage test failed:', error?.message ?? error);
+        return `Signed in, but storing a test file failed. ${explain(error)}`;
+      }
+    };
+
     /** Only after the sign-in's own connection is closed: one session, one connection. */
     const thenReload = async (result) => {
       if (result.done) {
         await reload();
-        await current().telegram?.ready().catch(() => {});
+        return { ...result, warning: await storageProblem() };
       }
       return result;
     };

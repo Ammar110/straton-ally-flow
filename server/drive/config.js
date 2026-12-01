@@ -7,6 +7,9 @@ export const CHUNK_BYTES = 16 * TELEGRAM_PART_BYTES;
 export const MAX_PARTS = 4000;
 export const MAX_PARTS_PREMIUM = 8000;
 
+/** The channel id that means the account's Saved Messages, for accounts Telegram doesn't let create a channel. */
+export const SAVED_MESSAGES = '0';
+
 /** Without a Telegram session, the rest comes from the form at Drive, Storage connection. */
 const ALWAYS_REQUIRED = ['VITE_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'];
 const REQUIRED = [
@@ -78,7 +81,7 @@ export function readDriveConfig(env = process.env) {
     };
     if (form) return { ...common, enabled: false, form: true, reason: 'Not connected to Telegram yet' };
     const telegram = readTelegramConfig(env);
-    if (!Number.isSafeInteger(telegram.channelId) || telegram.channelId < 1) {
+    if (!Number.isSafeInteger(telegram.channelId) || telegram.channelId < 0) {
       throw new Error('TELEGRAM_CHANNEL_ID must be the number printed by npm run drive:login');
     }
     if (!/^-?\d+$/.test(telegram.channelAccessHash)) {

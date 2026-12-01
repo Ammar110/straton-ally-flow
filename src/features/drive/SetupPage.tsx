@@ -19,6 +19,7 @@ interface Setup {
   connected: boolean;
   problem: string | null;
   premium?: boolean;
+  savedMessages?: boolean;
   account?: string | null;
   hasFiles?: boolean;
   phone?: string | null;
@@ -38,7 +39,7 @@ interface ProxyForm {
 }
 
 type Step = { name: 'details' } | { name: 'code'; loginId: string; sentTo: string } | { name: 'password'; loginId: string };
-type StepResult = { done?: boolean; needsPassword?: boolean };
+type StepResult = { done?: boolean; needsPassword?: boolean; warning?: string | null };
 
 const post = <T,>(path: string, json: unknown) => driveFetch<T>(`/setup${path}`, { method: 'POST', json });
 
@@ -148,7 +149,7 @@ function ProxyFields({ proxy, onChange, saved }: { proxy: ProxyForm; onChange: (
   );
 }
 
-function SignIn({ setup, onDone, onCancel }: { setup: Setup; onDone: () => Promise<void>; onCancel?: () => void }) {
+function SignIn({ setup, onDone, onCancel }: { setup: Setup; onDone: (warning?: string | null) => Promise<void>; onCancel?: () => void }) {
   const [step, setStep] = useState<Step>({ name: 'details' });
   const [phone, setPhone] = useState('');
   const [apiId, setApiId] = useState(setup.apiId ? String(setup.apiId) : '');
@@ -180,7 +181,7 @@ function SignIn({ setup, onDone, onCancel }: { setup: Setup; onDone: () => Promi
 
   const after = async (result: StepResult, loginId: string) => {
     if (result.needsPassword) return setStep({ name: 'password', loginId });
-    await onDone();
+    await onDone(result.warning);
   };
 
   const sendCode = run(async () => {
@@ -337,11 +338,14 @@ export default function SetupPage() {
   });
   const [editing, setEditing] = useState<'sign-in' | 'proxy' | null>(null);
 
-  const done = async () => {
+  const [warning, setWarning] = useState<string | null>(null);
+
+  const done = async (problem?: string | null) => {
     const { data } = await refetch();
     void client.invalidateQueries({ queryKey: driveKeys.status() });
     setEditing(null);
-    if (data?.connected) toast.success('Telegram is connected. Files are stored there now.');
+    setWarning(problem ?? null);
+    if (data?.connected && !problem) toast.success('Telegram is connected. Files are stored there now.');
   };
 
   const body = () => {
@@ -385,12 +389,23 @@ export default function SetupPage() {
                 {setup.phone ? ` (${setup.phone})` : ''}
                 {setup.premium ? ', Premium' : ''}
               </dd>
+              {setup.connected ? (
+                <>
+                  <dt className="text-muted-foreground">Files</dt>
+                  <dd>{setup.savedMessages ? 'Saved Messages' : 'Private channel'}</dd>
+                </>
+              ) : null}
               <dt className="text-muted-foreground">Proxy</dt>
               <dd className="truncate">{setup.proxy ? `${setup.proxy.type === 'socks5' ? 'SOCKS5' : 'MTProto'} ${setup.proxy.host}:${setup.proxy.port}` : 'None'}</dd>
             </dl>
-            {setup.problem ? (
+            {setup.connected && setup.savedMessages ? (
+              <p className="mt-3 text-[12px] text-muted-foreground">
+                Telegram didn't let this account create a channel, so files are kept in its Saved Messages. Don't delete the .bin files there: they are the files people uploaded.
+              </p>
+            ) : null}
+            {setup.problem || warning ? (
               <p role="alert" className="mt-3 text-[13px] text-destructive">
-                {setup.problem}
+                {setup.problem ?? warning}
               </p>
             ) : null}
             {editing === null ? (
