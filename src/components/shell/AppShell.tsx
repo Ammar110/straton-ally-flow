@@ -27,6 +27,8 @@ import {
 
 const ChatSidebar = lazy(() => import('@/features/chat/components/ChatSidebar'));
 const ProjectsSidebar = lazy(() => import('@/features/projects/components/ProjectsSidebar'));
+const DriveSidebar = lazy(() => import('@/features/drive/components/DriveSidebar'));
+const UploadTray = lazy(() => import('@/features/drive/components/UploadTray'));
 
 const SIDEBAR_KEY = 'flow.sidebar.collapsed';
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -222,6 +224,10 @@ export function AppShell() {
               <Suspense fallback={null}>
                 <ProjectsSidebar />
               </Suspense>
+            ) : activeRail?.id === 'drive' ? (
+              <Suspense fallback={null}>
+                <DriveSidebar />
+              </Suspense>
             ) : (
               <SidebarLinks sections={sections} />
             )}
@@ -291,6 +297,10 @@ export function AppShell() {
               <Suspense fallback={null}>
                 <ProjectsSidebar onNavigate={() => setMobileNavOpen(false)} />
               </Suspense>
+            ) : activeRail?.id === 'drive' ? (
+              <Suspense fallback={null}>
+                <DriveSidebar onNavigate={() => setMobileNavOpen(false)} />
+              </Suspense>
             ) : (
               <SidebarLinks sections={sections} onNavigate={() => setMobileNavOpen(false)} />
             )}
@@ -321,6 +331,10 @@ export function AppShell() {
           );
         })}
       </nav>
+
+      <Suspense fallback={null}>
+        <UploadTray />
+      </Suspense>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>

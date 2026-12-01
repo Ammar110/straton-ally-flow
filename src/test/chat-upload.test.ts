@@ -1,55 +1,50 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { uploadChatFile } from '@/features/chat/uploadChatFile';
-
-const mocks = vi.hoisted(() => ({
-  standardUpload: vi.fn().mockResolvedValue({ error: null }),
-  getSession: vi.fn().mockResolvedValue({ data: { session: { access_token: 'test-token' } }, error: null }),
-  tusOptions: [] as Array<{ endpoint: string; chunkSize: number; onProgress: (done: number, total: number) => void; onSuccess: () => void }>,
-}));
 
 vi.mock('@/integrations/supabase/client', () => ({
-  supabase: {
-    storage: { from: () => ({ upload: mocks.standardUpload }) },
-    auth: { getSession: mocks.getSession },
-  },
+  supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test-token' } } }) } },
 }));
-vi.mock('tus-js-client', () => ({
-  Upload: class {
-    constructor(_file: File, options: (typeof mocks.tusOptions)[number]) { mocks.tusOptions.push(options); }
-    start() {
-      const options = mocks.tusOptions.at(-1)!;
-      options.onProgress(3, 6);
-      options.onSuccess();
-    }
-  },
-}));
+const { uploadChatFile } = await import('@/features/chat/uploadChatFile');
+const { httpTransport } = await import('@/features/drive/uploads');
+
+const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+const CHUNK = 8 * 1024 * 1024;
+const starts: { kind: string; scopeId: string; mimeType: string }[] = [];
+const sent: number[] = [];
+
+function fakeServer(size: number) {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/uploads')) starts.push(JSON.parse(String(init!.body)));
+    return new Response(JSON.stringify(
+      String(url).endsWith('/complete') ? { fileId: ID } : { id: 'u', chunkBytes: CHUNK, nextChunk: 0, totalChunks: Math.ceil(size / CHUNK) },
+    ));
+  });
+  vi.spyOn(httpTransport, 'put').mockImplementation(async (_id, n, chunk, onProgress) => {
+    sent.push(chunk.size);
+    onProgress(chunk.size / 2);
+    return { nextChunk: n + 1 };
+  });
+}
 
 afterEach(() => {
-  mocks.standardUpload.mockClear();
-  mocks.getSession.mockClear();
-  mocks.tusOptions.length = 0;
-  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  starts.length = sent.length = 0;
 });
 
 describe('chat attachments', () => {
-  it('uploads small audio directly and sends video through the chunked endpoint', async () => {
-    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
-    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'test-key');
+  it.each([
+    ['voice clip', 'audio/webm;codecs=opus', 5],
+    ['short video clip', 'video/webm', 5],
+    ['long video clip', 'video/webm;codecs=vp8,opus', 20 * 1024 * 1024],
+    ['document', 'application/pdf', 5],
+  ])('stores a %s in the drive storage, in chunks and with progress', async (_name, type, size) => {
+    fakeServer(size);
     const progress = vi.fn();
-    await uploadChatFile('channel/me/small.webm', new File(['voice'], 'small.webm', { type: 'audio/webm' }), progress);
-    expect(mocks.standardUpload).toHaveBeenCalledOnce();
+    const path = await uploadChatFile('channel-1', new File([new Uint8Array(size)], 'clip.webm', { type }), progress);
+    expect(path).toBe(`channel-1/drive/${ID}`);
+    expect(starts).toMatchObject([{ kind: 'chat', scopeId: 'channel-1', mimeType: type }]);
+    expect(sent).toHaveLength(Math.ceil(size / CHUNK));
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(size);
     expect(progress).toHaveBeenLastCalledWith(100);
-
-    await uploadChatFile('channel/me/tiny.webm', new File(['video'], 'tiny.webm', { type: 'video/webm' }), progress);
-    expect(mocks.standardUpload).toHaveBeenCalledOnce();
-    expect(mocks.tusOptions).toHaveLength(1);
-
-    const video = new File([new Uint8Array(6 * 1024 * 1024 + 1)], 'clip.webm', { type: 'video/webm' });
-    await uploadChatFile('channel/me/clip.webm', video, progress);
-    expect(mocks.standardUpload).toHaveBeenCalledOnce();
-    expect(mocks.tusOptions).toHaveLength(2);
-    expect(mocks.tusOptions[1].endpoint).toBe('https://example.storage.supabase.co/storage/v1/upload/resumable');
-    expect(mocks.tusOptions[1].chunkSize).toBe(6 * 1024 * 1024);
-    expect(progress).toHaveBeenLastCalledWith(50);
+    expect(progress.mock.calls.every(([p]) => p >= 0 && p <= 100)).toBe(true);
   });
 });

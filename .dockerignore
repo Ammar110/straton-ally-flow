@@ -3,5 +3,8 @@ dist
 .git
 .env
 .env.*
+!.env.example
+*.session
+*.db
 *.tsbuildinfo
 npm-debug.log*

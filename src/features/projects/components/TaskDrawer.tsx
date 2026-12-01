@@ -18,7 +18,7 @@ import {
   useCreateTask,
   useDeleteTask,
   useLabelMutations,
-  useSignedProjectFile,
+  useProjectFileLink,
   useTaskDetail,
   useUpdateTask,
   type ProjectBundle,
@@ -589,6 +589,11 @@ function Attachments({ task, attachments, canEdit, isLead }: { task: Task; attac
               onChange={(e) => {
                 const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
+                const empty = files.find((f) => f.size === 0);
+                if (empty) {
+                  toast.error(`${empty.name} is empty`);
+                  return;
+                }
                 const tooBig = files.find((f) => f.size > 25 * 1024 * 1024);
                 if (tooBig) {
                   toast.error(`${tooBig.name} is larger than 25 MB`);
@@ -628,13 +633,14 @@ function Attachments({ task, attachments, canEdit, isLead }: { task: Task; attac
 }
 
 function AttachmentRow({ attachment, canRemove, onRemove }: { attachment: TaskAttachment; canRemove: boolean; onRemove: () => void }) {
-  const { data: url } = useSignedProjectFile(attachment.storage_path);
+  const { data: link, isSuccess, isError } = useProjectFileLink(attachment.storage_path);
+  const unavailable = isError || (isSuccess && !link);
   return (
     <li className="group flex items-center gap-2 rounded-md border border-border px-2.5 py-2">
       <FileText className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-      <a href={url} target="_blank" rel="noreferrer noopener" className="min-w-0 flex-1">
+      <a href={link?.url} target="_blank" rel="noreferrer noopener" className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium hover:underline">{attachment.file_name}</span>
-        <span className="block text-[11px] text-muted-foreground">{formatBytes(attachment.size_bytes)}</span>
+        <span className="block text-[11px] text-muted-foreground">{unavailable ? 'Not available right now' : formatBytes(attachment.size_bytes)}</span>
       </a>
       {canRemove ? (
         <button type="button" aria-label={`Remove ${attachment.file_name}`} onClick={onRemove} className="invisible rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground group-hover:visible">

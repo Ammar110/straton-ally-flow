@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createDrive } from './server/drive/index.js';
 import { createServer } from 'node:http';
 import { attachChatSocket } from './server/chat-socket.js';
 import { createChatSocketAccess } from './server/chat-socket-auth.js';
@@ -16,10 +17,17 @@ const distDir = join(__dirname, 'dist');
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '0.0.0.0';
 
-// Initialize Stripe
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: '2024-06-20',
-});
+// Stripe is created on first use, so the server also runs without Stripe keys.
+let stripeClient = null;
+function getStripe() {
+  if (!stripeClient) {
+    if (!process.env.STRIPE_SECRET_KEY) throw new Error('STRIPE_SECRET_KEY is not set');
+    stripeClient = new Stripe(process.env.STRIPE_SECRET_KEY, {
+      apiVersion: '2024-06-20',
+    });
+  }
+  return stripeClient;
+}
 
 // Initialize Supabase (use service role key if available for server-side access)
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
@@ -30,6 +38,11 @@ const chatAccess = supabaseUrl && socketKey ? createChatSocketAccess(supabaseUrl
 const allowedOrigins = (process.env.SOCKET_ALLOWED_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
 
 const app = express();
+// One reverse proxy (Coolify/Traefik) in front: use the client address it reports.
+app.set('trust proxy', 1);
+
+// Shared drive. Mounted before the JSON parser because it receives raw file chunks.
+app.use('/api/drive', await createDrive());
 
 // Middleware: JSON parsing (except webhook endpoint)
 app.use((req, res, next) => {
@@ -112,7 +125,7 @@ app.post('/api/create-payment-intent', async (req, res) => {
     }
 
     // Create Stripe Payment Intent
-    const paymentIntent = await stripe.paymentIntents.create({
+    const paymentIntent = await getStripe().paymentIntents.create({
       amount: invoice.amount_in_cents,
       currency: invoice.currency || 'gbp',
       description: `Invoice ${invoice.invoice_number}`,
@@ -205,7 +218,7 @@ app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), asyn
   let event;
 
   try {
-    event = stripe.webhooks.constructEvent(
+    event = getStripe().webhooks.constructEvent(
       req.body,
       sig,
       webhookSecret

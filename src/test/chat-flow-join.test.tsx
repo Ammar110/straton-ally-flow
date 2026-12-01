@@ -10,7 +10,7 @@ vi.mock('@/features/chat/api', () => ({
   useEditMessage: () => ({ mutateAsync: vi.fn() }),
   useDeleteMessage: () => ({ mutate: vi.fn() }),
   useToggleReaction: () => ({ mutate: vi.fn() }),
-  useSignedFileUrl: () => ({ data: null }),
+  useFileLink: () => ({ data: null }),
 }));
 
 describe('Flow join notices', () => {

@@ -10,6 +10,8 @@ import {
 } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { useAttachmentLink, type AttachmentLink } from '@/features/drive/attachments';
+import { uploadChatFile } from './uploadChatFile';
 import type { ChannelSummary, ChatMessage, DirectoryPerson, SearchHit } from './types';
 
 // The generated types don't know the chat tables until they are regenerated
@@ -31,7 +33,6 @@ export const chatKeys = {
   messages: (channelId: string) => ['chat', 'messages', channelId] as const,
   thread: (parentId: string) => ['chat', 'thread', parentId] as const,
   search: (q: string) => ['chat', 'search', q] as const,
-  file: (path: string) => ['chat', 'file', path] as const,
   scheduled: (channelId: string, parentId?: string | null) => ['chat', 'scheduled', channelId, parentId ?? null] as const,
 };
 
@@ -156,17 +157,14 @@ export function useMessageSearch(q: string) {
   });
 }
 
-export function useSignedFileUrl(path: string) {
-  return useQuery({
-    queryKey: chatKeys.file(path),
-    staleTime: 50 * 60_000,
-    queryFn: async () => {
-      const { data, error } = await supabase.storage.from('chat-files').createSignedUrl(path, 60 * 60);
-      if (error) throw error;
-      return data.signedUrl;
-    },
-  });
+/** Links for files that were uploaded before attachments moved to the drive's storage. */
+async function legacyFileLink(path: string): Promise<AttachmentLink> {
+  const { data, error } = await supabase.storage.from('chat-files').createSignedUrl(path, 60 * 60);
+  if (error) throw error;
+  return { url: data.signedUrl, download: data.signedUrl, type: null };
 }
+
+export const useFileLink = (path: string) => useAttachmentLink(path, legacyFileLink);
 
 // ------------------------------------------------------------------ cache helpers
 
@@ -320,16 +318,14 @@ export function useSendMessage() {
 
   return useMutation({
     mutationFn: async ({ channelId, body, mentions, parentId, files = [], onUploadProgress }: SendInput) => {
-      const uploadedPaths: string[] = [];
       let inserted: ChatMessage | null = null;
       try {
+        // Files first: if one can't be stored, nothing is posted and the composer keeps everything.
+        // Stored files that end up unused are removed by the server.
         const rows = [];
-        const uploadChatFile = files.length > 0 ? (await import('./uploadChatFile')).uploadChatFile : null;
         for (const file of files) {
-          const path = `${channelId}/${user!.id}/${crypto.randomUUID()}/${file.name}`;
           onUploadProgress?.(file.name, 0);
-          await uploadChatFile!(path, file, (percent) => onUploadProgress?.(file.name, percent));
-          uploadedPaths.push(path);
+          const path = await uploadChatFile(channelId, file, (percent) => onUploadProgress?.(file.name, percent));
           rows.push({
             channel_id: channelId,
             uploader_id: user!.id,
@@ -360,10 +356,8 @@ export function useSendMessage() {
         }
         return inserted;
       } catch (error) {
-        await Promise.allSettled([
-          inserted ? db.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', inserted.id) : Promise.resolve(),
-          uploadedPaths.length > 0 ? supabase.storage.from('chat-files').remove(uploadedPaths) : Promise.resolve(),
-        ]);
+        // Take the message back, so sending again doesn't post it twice.
+        if (inserted) await db.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', inserted.id);
         throw error;
       }
     },

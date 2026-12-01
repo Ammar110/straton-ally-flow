@@ -43,7 +43,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { RichText, formatBytes } from "../format";
-import { useSignedFileUrl } from "../api";
+import { useFileLink } from "../api";
 import {
   useChannelTabs,
   useChannelResourceChanges,
@@ -1345,7 +1345,9 @@ function FileCard({
   };
   channelId: string;
 }) {
-  const { data: url, isError } = useSignedFileUrl(file.storage_path);
+  const { data: link, isSuccess, isError: failed } = useFileLink(file.storage_path);
+  const url = link?.url;
+  const isError = failed || (isSuccess && !link);
   return (
     <div className="flex items-center gap-3 rounded-lg border border-border bg-card p-3">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">

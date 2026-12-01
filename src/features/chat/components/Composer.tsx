@@ -185,6 +185,10 @@ export function Composer({
   const addFiles = (list: FileList | File[]) => {
     const next: File[] = [];
     for (const file of Array.from(list)) {
+      if (file.size === 0) {
+        toast.error(`${file.name} is empty`);
+        continue;
+      }
       if (file.size > MAX_FILE_BYTES) {
         toast.error(`${file.name} is larger than 25 MB`);
         continue;
