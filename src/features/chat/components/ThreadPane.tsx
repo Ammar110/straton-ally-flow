@@ -3,6 +3,7 @@ import { RotateCw, X } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { useAuth } from '@/hooks/useAuth';
 import { useSendMessage, useThread } from '../api';
+import { messageReceipt, useSeenMarker, useThreadReaders } from '../receipts';
 import { useTypingRoom } from '../useChatSocket';
 import type { ChatMessage, DirectoryPerson } from '../types';
 import { Composer, type ComposerHandle } from './Composer';
@@ -22,18 +23,25 @@ interface ThreadPaneProps {
   canReact: boolean;
   readOnly?: boolean;
   maxFileBytes?: number;
+  oneToOne?: boolean;
+  isMember?: boolean;
   onClose: () => void;
 }
 
-export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, maxFileBytes, onClose }: ThreadPaneProps) {
+const NO_REPLIES: ChatMessage[] = [];
+
+export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, maxFileBytes, oneToOne = false, isMember = false, onClose }: ThreadPaneProps) {
   const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
   const endRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const replies = thread.data?.replies ?? [];
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const replies = thread.data?.replies ?? NO_REPLIES;
   const parent = thread.data?.parent ?? initialParent;
   const typing = useTypingRoom(socket, parent?.channel_id ?? '', parentId, user?.id, Boolean(parent));
+  const readers = useThreadReaders(parent?.channel_id, parentId);
+  useSeenMarker({ messages: replies, endRef, rootRef: scrollRef, meId: user?.id, enabled: isMember });
   const dropZone = useFileDropZone({
     enabled: Boolean(parent && canPost),
     onDropFiles: (dropped) => composerRef.current?.addFiles(dropped),
@@ -73,7 +81,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto py-2">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto py-2">
         {thread.isLoading && !parent ? (
           <p className="px-4 py-6 text-[13px] text-muted-foreground">Loading thread…</p>
         ) : !parent && !thread.isError ? (
@@ -106,6 +114,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
                 people={people}
                 canReact={canReact}
                 readOnly={readOnly}
+                {...messageReceipt(reply, readers, oneToOne, user?.id)}
               />
             ))}
             </> : null}

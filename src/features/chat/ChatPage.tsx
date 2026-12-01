@@ -18,6 +18,7 @@ import {
   useMarkRead,
   useMyChannels,
   useSendMessage,
+  useSetChatHidden,
   useUpdateMembership,
   chatKeys,
 } from './api';
@@ -132,6 +133,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const join = useJoinChannel();
   const leave = useLeaveChannel();
   const updateMembership = useUpdateMembership();
+  const { mutate: setChatHidden } = useSetChatHidden();
   const [addOpen, setAddOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -144,6 +146,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const dmOthers = (summary?.dm_user_ids ?? memberIds).filter((id) => id !== user?.id);
   const dmMembersReady = !isDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
   const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
+  const oneToOne = isDm && dmOthers.length === 1;
   const jamStatus = useJamStatus(channelId, isMember);
   const driveStatus = useDriveStatus();
   const composerRef = useRef<ComposerHandle>(null);
@@ -179,7 +182,7 @@ function ChannelView({ channelId }: { channelId: string }) {
     }
     return [...best.values()].map((activity) => ({ activity, channel: channels?.find((candidate) => candidate.id === activity.channelId) }))
       .filter((item): item is { activity: (typeof activities)[number]; channel: ChannelSummary } =>
-        Boolean(item.channel) && (user?.accessRole === 'admin' || !isReadOnlyDm(item.channel!, byId, user?.id)));
+        Boolean(item.channel) && !item.channel!.hidden && (user?.accessRole === 'admin' || !isReadOnlyDm(item.channel!, byId, user?.id)));
   }, [activities, channels, channelId, byId, user?.id, user?.accessRole]);
 
   // Capture where the user left off once, so the "New" divider doesn't jump while reading.
@@ -210,6 +213,15 @@ function ChannelView({ channelId }: { channelId: string }) {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [scheduleMarkRead]);
+
+  // Opening a chat you removed from your list puts it back. Only checked on open,
+  // so removing the chat you are looking at does not immediately undo itself.
+  const checkedHidden = useRef(false);
+  useEffect(() => {
+    if (checkedHidden.current || !summary) return;
+    checkedHidden.current = true;
+    if (summary.hidden) setChatHidden({ channelId, hidden: false });
+  }, [summary, channelId, setChatHidden]);
 
   const openThread = useCallback(
     (message: ChatMessage) => {
@@ -257,7 +269,7 @@ function ChannelView({ channelId }: { channelId: string }) {
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
           {isDm ? (
             dmOthers.length === 1 ? (
-              <PersonAvatar person={byId.get(dmOthers[0])} className="h-6 w-6 rounded" presence />
+              <PersonAvatar tinted person={byId.get(dmOthers[0])} className="h-6 w-6 rounded" presence />
             ) : (
               <Users className="h-4 w-4 text-muted-foreground" aria-hidden />
             )
@@ -276,17 +288,12 @@ function ChannelView({ channelId }: { channelId: string }) {
               <UserX className="h-4 w-4" aria-hidden />
             </span>
           ) : null}
-          {meta.topic ? (
-            <>
-              <span className="hidden h-4 w-px bg-border sm:block" />
-              <p className="hidden truncate text-[13px] text-muted-foreground sm:block">{meta.topic}</p>
-            </>
-          ) : null}
+          {meta.topic ? <p className="hidden min-w-0 truncate text-[13px] text-muted-foreground sm:block">{meta.topic}</p> : null}
 
           <div className="ml-auto flex items-center gap-0.5">
-            {isMember ? <HeaderButton label="Pinned messages" onClick={() => setPinsOpen(true)}><Pin className="h-4 w-4" /></HeaderButton> : null}
+            {isMember ? <HeaderButton label="Pinned messages" className="hidden sm:flex" onClick={() => setPinsOpen(true)}><Pin className="h-4 w-4" /></HeaderButton> : null}
             {isMember && dmMembersReady && !inactiveDm ? (
-              <button type="button" onClick={() => startJam({ channelId, title, expectedRoomSid: jamStatus.data?.roomSid ?? undefined, announceOnConnect: !jamStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition', inThisJam || jamStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'bg-muted text-foreground hover:bg-muted/70')} aria-label={inThisJam ? 'Open the Jam you are in' : jamStatus.data?.active ? `Join Jam, ${jamStatus.data.participants} people inside` : 'Start Jam'}>
+              <button type="button" onClick={() => startJam({ channelId, title, expectedRoomSid: jamStatus.data?.roomSid ?? undefined, announceOnConnect: !jamStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium transition-colors', inThisJam || jamStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} aria-label={inThisJam ? 'Open the Jam you are in' : jamStatus.data?.active ? `Join Jam, ${jamStatus.data.participants} people inside` : 'Start Jam'}>
                 <Headphones className="h-4 w-4" />
                 <span className="hidden sm:inline">{inThisJam ? 'In Jam' : jamStatus.data?.active ? 'Join Jam' : 'Jam'}</span>
                 {jamStatus.data?.active ? <span className="rounded-md bg-emerald-500/15 px-1.5 tabular-nums">{jamStatus.data.participants}</span> : null}
@@ -297,10 +304,13 @@ function ChannelView({ channelId }: { channelId: string }) {
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     aria-label={`${memberIds.length} members`}
                   >
-                    <Users className="h-4 w-4" />
+                    <span className="hidden gap-0.5 sm:flex" aria-hidden>
+                      {memberIds.slice(0, 3).map((id) => <PersonAvatar key={id} tinted person={byId.get(id)} className="h-5 w-5 rounded" />)}
+                    </span>
+                    <Users className="h-4 w-4 sm:hidden" />
                     <span className="tabular-nums">{memberIds.length}</span>
                   </button>
                 </PopoverTrigger>
@@ -318,7 +328,7 @@ function ChannelView({ channelId }: { channelId: string }) {
                       const person = byId.get(m.user_id);
                       return (
                         <li key={m.user_id} className="flex items-center gap-2 rounded px-2 py-1.5">
-                          <PersonAvatar person={person} className="h-6 w-6 rounded" presence />
+                          <PersonAvatar tinted person={person} className="h-6 w-6 rounded" presence />
                           <InJamMark userId={m.user_id} />
                           <span className="min-w-0 truncate text-[13px]">{person?.full_name ?? 'Former member'}</span>
                           <StatusEmoji userId={m.user_id} />
@@ -334,12 +344,13 @@ function ChannelView({ channelId }: { channelId: string }) {
             {isMember ? (
               <HeaderButton
                 label={summary?.starred ? 'Unstar' : 'Star'}
+                className="hidden sm:flex"
                 onClick={() => updateMembership.mutate({ channelId, patch: { starred: !summary?.starred } })}
               >
                 <Star className={cn('h-4 w-4', summary?.starred && 'fill-amber-400 text-amber-400')} />
               </HeaderButton>
             ) : null}
-            <HeaderButton label="Search messages" onClick={() => openChatDialog('search')}>
+            <HeaderButton label="Search messages" className="hidden sm:flex" onClick={() => openChatDialog('search')}>
               <Search className="h-4 w-4" />
             </HeaderButton>
             <DropdownMenu>
@@ -353,6 +364,20 @@ function ChannelView({ channelId }: { channelId: string }) {
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
+                {/* The header has no room for these on a phone. */}
+                <DropdownMenuItem className="sm:hidden" onSelect={() => openChatDialog('search')}>
+                  <Search className="mr-2 h-4 w-4" /> Search messages
+                </DropdownMenuItem>
+                {isMember ? (
+                  <>
+                    <DropdownMenuItem className="sm:hidden" onSelect={() => setPinsOpen(true)}>
+                      <Pin className="mr-2 h-4 w-4" /> Pinned messages
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="sm:hidden" onSelect={() => updateMembership.mutate({ channelId, patch: { starred: !summary?.starred } })}>
+                      <Star className={cn('mr-2 h-4 w-4', summary?.starred && 'fill-amber-400 text-amber-400')} /> {summary?.starred ? 'Unstar' : 'Star'}
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
                 {isMember ? (
                   <DropdownMenuItem onSelect={() => updateMembership.mutate({ channelId, patch: { muted: !summary?.muted } })}>
                     {summary?.muted ? <Bell className="mr-2 h-4 w-4" /> : <BellOff className="mr-2 h-4 w-4" />}
@@ -397,10 +422,10 @@ function ChannelView({ channelId }: { channelId: string }) {
         {otherActivity.length > 0 ? (
           <div className="flex gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5" aria-label="Activity in other chats">
             {otherActivity.map(({ activity, channel }) => (
-              <Link key={channel.id} to={`/chat/${channel.id}`} className="inline-flex max-w-[280px] shrink-0 items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-1 text-[11px] text-primary hover:bg-primary/10">
-                <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" />
-                <span className="max-w-28 truncate font-semibold">{channelLabel(channel, byId, user?.id)}</span>
-                <span className="truncate text-foreground/70">{activity.parentId ? 'Thread · ' : ''}{activityLabel(activity, byId)}{activity.kind === 'typing' ? '…' : ''}</span>
+              <Link key={channel.id} to={`/chat/${channel.id}`} className="inline-flex max-w-[280px] shrink-0 items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse" />
+                <span className="max-w-28 truncate font-medium text-foreground">{channelLabel(channel, byId, user?.id)}</span>
+                <span className="truncate">{activity.parentId ? 'Thread · ' : ''}{activityLabel(activity, byId)}{activity.kind === 'typing' ? '…' : ''}</span>
               </Link>
             ))}
           </div>
@@ -418,6 +443,8 @@ function ChannelView({ channelId }: { channelId: string }) {
           onOpenThread={openThread}
           highlightId={highlightId}
           openKey={opened.current.key}
+          oneToOne={oneToOne}
+          isMember={isMember}
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
@@ -480,6 +507,8 @@ function ChannelView({ channelId }: { channelId: string }) {
           canReact={isMember && dmMembersReady && !inactiveDm}
           readOnly={isDm && (!dmMembersReady || inactiveDm)}
           maxFileBytes={driveStatus.data?.maxFileBytes}
+          oneToOne={oneToOne}
+          isMember={isMember}
           onClose={closeThread}
         />
       ) : null}
@@ -524,14 +553,14 @@ function PausedNotice({ userId, name }: { userId: string; name: string }) {
   );
 }
 
-function HeaderButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+function HeaderButton({ label, onClick, className, children }: { label: string; onClick: () => void; className?: string; children: ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+      className={cn('flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring', className)}
     >
       {children}
     </button>

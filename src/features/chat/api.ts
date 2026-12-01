@@ -570,6 +570,23 @@ export function useUpdateMembership() {
       queryClient.setQueryData<ChannelSummary[]>(chatKeys.channels(), (old) =>
         old?.map((c) => (c.id === channelId ? { ...c, ...patch } : c)),
       ),
+    onError: () => void queryClient.invalidateQueries({ queryKey: chatKeys.channels() }),
+  });
+}
+
+/** Take a direct message out of your own list, or put it back. Deletes nothing and nobody else notices. */
+export function useSetChatHidden() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ channelId, hidden }: { channelId: string; hidden: boolean }) =>
+      unwrap(await db.rpc('set_chat_hidden', { _channel_id: channelId, _hidden: hidden })),
+    onMutate: async ({ channelId, hidden }) => {
+      await queryClient.cancelQueries({ queryKey: chatKeys.channels() });
+      queryClient.setQueryData<ChannelSummary[]>(chatKeys.channels(), (old) =>
+        old?.map((c) => (c.id === channelId ? { ...c, hidden } : c)),
+      );
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: chatKeys.channels() }),
   });
 }
 

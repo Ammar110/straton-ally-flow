@@ -58,7 +58,7 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
   const status = useDriveStatus();
   const lockDrive = useLockDrive(drive.id);
   const { createFolder, rename, trash, restore } = useItemMutations(drive.id);
-  const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list'));
+  const [view, setView] = useState<View>(() => (globalThis.localStorage?.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list'));
   const [sort, setSort] = useState<Sort>({ key: 'name', desc: false });
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -243,7 +243,7 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
                 aria-pressed={view === v}
                 onClick={() => {
                   setView(v);
-                  localStorage.setItem(VIEW_KEY, v);
+                  globalThis.localStorage?.setItem(VIEW_KEY, v);
                 }}
                 className={cn('flex h-6 w-7 items-center justify-center rounded', view === v ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground')}
               >

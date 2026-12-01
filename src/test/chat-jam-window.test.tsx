@@ -14,6 +14,11 @@ const query = vi.hoisted(() => ({
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 vi.mock('@/features/chat/api', () => ({ useChannelMessages: () => query }));
+vi.mock('@/features/chat/receipts', () => ({
+  messageReceipt: () => ({ delivery: undefined, views: undefined }),
+  useChannelReaders: () => new Map(),
+  useSeenMarker: () => {},
+}));
 vi.mock('@/features/chat/components/MessageItem', () => ({
   MessageItem: ({ message }: { message: ChatMessage }) => <p id={`m-${message.id}`}>{message.body}</p>,
 }));
@@ -85,6 +90,8 @@ describe('opening a conversation', () => {
       byId: new Map(),
       people: [],
       canReact: true,
+      oneToOne: false,
+      isMember: true,
       lastReadAt: null,
       onOpenThread: vi.fn(),
     };

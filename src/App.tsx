@@ -12,6 +12,7 @@ import { FlowPayRoute } from "@/components/auth/FlowPayRoute";
 import { PWAInstallPrompt } from "@/components/ui/pwa-install-prompt";
 import { AppShell } from "@/components/shell/AppShell";
 import { PageSkeleton } from "@/components/shell/PageSkeleton";
+import { useDeliveryReceipts } from "@/features/chat/useDeliveryReceipts";
 import { ChatSocketProvider } from "@/features/chat/useChatSocket";
 import { StatusProvider } from "@/features/chat/presence";
 import { JamDock } from "@/features/chat/components/JamDock";
@@ -23,6 +24,7 @@ const page = <T extends Record<string, unknown>>(loader: () => Promise<T>, name:
 const IncomingJam = page(() => import('@/features/chat/components/IncomingJam'), 'IncomingJam');
 
 function WorkspaceShell() {
+  useDeliveryReceipts();
   return <AppShell />;
 }
 

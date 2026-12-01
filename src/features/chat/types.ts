@@ -14,6 +14,8 @@ export interface ChannelSummary {
   unread_count: number;
   mention_count: number;
   dm_user_ids: string[] | null;
+  /** Taken out of this person's own list, until a newer message arrives. */
+  hidden?: boolean;
 }
 
 export interface DirectoryPerson {
