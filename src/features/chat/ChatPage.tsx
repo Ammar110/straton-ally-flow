@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pencil, Search, Star, UserPlus, UserX, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -27,7 +27,7 @@ import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
 import { useChatActivities, useChatSocket, useTypingRoom } from './useChatSocket';
 import { Composer, type ComposerHandle } from './components/Composer';
-import { AddMembersDialog, ChatDialogsHost, openChatDialog } from './components/dialogs';
+import { AddMembersDialog, ChatDialogsHost, RenameChannelDialog, openChatDialog } from './components/dialogs';
 import { FileDropOverlay, useFileDropZone } from './components/FileDropOverlay';
 import { MessageList } from './components/MessageList';
 import { PersonAvatar } from './components/PersonAvatar';
@@ -124,6 +124,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const leave = useLeaveChannel();
   const updateMembership = useUpdateMembership();
   const [addOpen, setAddOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('messages');
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
 
@@ -346,6 +347,11 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
                 >
                   <Link2 className="mr-2 h-4 w-4" /> Copy link
                 </DropdownMenuItem>
+                {!isDm && user?.accessRole === 'admin' ? (
+                  <DropdownMenuItem onSelect={() => setRenameOpen(true)}>
+                    <Pencil className="mr-2 h-4 w-4" /> Rename channel
+                  </DropdownMenuItem>
+                ) : null}
                 {isMember && !isDm && !meta.is_default ? (
                   <>
                     <DropdownMenuSeparator />
@@ -458,6 +464,15 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
 
       {isOwner && !isDm ? (
         <AddMembersDialog channelId={channelId} existing={memberIds} open={addOpen} onOpenChange={setAddOpen} />
+      ) : null}
+      {!isDm && user?.accessRole === 'admin' && meta.name ? (
+        <RenameChannelDialog
+          channelId={channelId}
+          currentName={meta.name}
+          isPrivate={meta.kind === 'private'}
+          open={renameOpen}
+          onOpenChange={setRenameOpen}
+        />
       ) : null}
     </div>
   );
