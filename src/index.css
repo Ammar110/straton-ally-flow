@@ -176,6 +176,12 @@
 }
 
 @layer components {
+  .chat-sidebar-scroll [data-radix-scroll-area-viewport] > div {
+    display: block !important;
+    width: 100%;
+    min-width: 0 !important;
+  }
+
   .app-shell {
     @apply min-h-screen overflow-x-hidden bg-background text-foreground;
   }

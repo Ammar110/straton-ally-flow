@@ -43,8 +43,8 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
   const activeId = pathname.split('/')[2];
 
   const section = (id: string, label: string, items: ChannelSummary[], action?: ReactNode) => (
-    <div className="mt-3">
-      <div className="group flex h-7 items-center px-2">
+    <div className="mt-3 min-w-0">
+      <div className="group flex h-7 min-w-0 items-center px-2">
         <button
           type="button"
           onClick={() => setCollapsed((c) => ({ ...c, [id]: !c[id] }))}
@@ -54,7 +54,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
           <ChevronDown className={cn('h-3 w-3 transition-transform', collapsed[id] && '-rotate-90')} aria-hidden />
           {label}
         </button>
-        <div className="ml-auto">{action}</div>
+        <div className="ml-auto shrink-0">{action}</div>
       </div>
       {!collapsed[id] ? (
         <ul>
@@ -69,22 +69,23 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
   );
 
   return (
-    <nav aria-label="Channels" className="px-2 pb-4 pt-2">
-      <div className="flex gap-1">
+    <nav aria-label="Channels" className="w-full min-w-0 overflow-hidden pl-2 pr-3 pb-4 pt-2">
+      <div className="flex min-w-0 items-center gap-1">
         <button
           type="button"
           onClick={() => openChatDialog('search')}
-          className="flex h-8 flex-1 items-center gap-2 rounded-md border border-sidebar-border bg-background px-2 text-[13px] text-muted-foreground hover:text-foreground"
+          aria-label="Search messages"
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md border border-sidebar-border bg-background px-2 text-[13px] text-muted-foreground hover:text-foreground"
         >
-          <Search className="h-3.5 w-3.5" aria-hidden />
-          Search messages
+          <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="truncate whitespace-nowrap">Search messages</span>
         </button>
         <button
           type="button"
           onClick={() => openChatDialog('new-dm')}
           aria-label="New message"
           title="New message"
-          className="flex h-8 w-8 items-center justify-center rounded-md border border-sidebar-border bg-background text-muted-foreground hover:text-foreground"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-sidebar-border bg-background text-muted-foreground hover:text-foreground"
         >
           <SquarePen className="h-3.5 w-3.5" />
         </button>
@@ -176,8 +177,9 @@ function ChannelRow({
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
       aria-label={activityText ? `${label}. ${activityText}` : label}
+      title={label}
       className={cn(
-        'flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'flex min-h-8 min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md px-2 py-1 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring',
         active ? 'sidebar-item-active' : 'text-sidebar-foreground hover:bg-sidebar-accent/60',
         channel.muted && !active && 'opacity-60',
       )}
@@ -186,8 +188,19 @@ function ChannelRow({
         otherIds.length === 1 ? (
           <PersonAvatar person={byId.get(otherIds[0])} className="h-5 w-5 rounded" />
         ) : (
-          <span className="flex h-5 w-5 items-center justify-center rounded bg-muted text-[10px] font-semibold text-muted-foreground">
-            {otherIds.length}
+          <span className="flex shrink-0 items-center pl-0.5" aria-hidden="true">
+            {otherIds.slice(0, 4).map((id, index) => (
+              <PersonAvatar
+                key={id}
+                person={byId.get(id)}
+                className={cn('h-5 w-5 rounded-full ring-2 ring-sidebar', index > 0 && '-ml-2')}
+              />
+            ))}
+            {otherIds.length > 4 ? (
+              <span className="-ml-2 flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[9px] font-semibold text-muted-foreground ring-2 ring-sidebar">
+                +{otherIds.length - 4}
+              </span>
+            ) : null}
           </span>
         )
       ) : channel.kind === 'private' ? (
@@ -195,16 +208,16 @@ function ChannelRow({
       ) : (
         <Hash className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 overflow-hidden">
         <span className={cn('block truncate', unread && 'font-semibold text-foreground')}>{label}</span>
         {activityText ? <span className="flex items-center gap-1 truncate text-[11px] text-primary"><span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-primary" /><span className="truncate">{activityText}</span></span> : null}
       </span>
       {channel.mention_count > 0 && !active ? (
-        <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+        <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
           {channel.mention_count > 9 ? '9+' : channel.mention_count}
         </span>
       ) : unread && channel.kind === 'dm' ? (
-        <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+        <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
           {channel.unread_count > 9 ? '9+' : channel.unread_count}
         </span>
       ) : null}
