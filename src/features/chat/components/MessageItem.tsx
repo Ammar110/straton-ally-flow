@@ -1,20 +1,24 @@
 import { forwardRef, memo, useState, type ComponentProps } from 'react';
-import { Check, FileText, Link2, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2, UserRoundPlus } from 'lucide-react';
+import { BellOff, Bookmark, Check, Clock3, Copy, FileText, Forward, Link2, Pin, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2, UserRoundPlus, MailOpen } from 'lucide-react';
 import { toast } from 'sonner';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCreateTask } from '@/features/projects/api';
-import { useDeleteMessage, useEditMessage, useFileLink, useToggleReaction } from '../api';
+import { chatKeys, useDeleteMessage, useEditMessage, useFileLink, useToggleReaction } from '../api';
 import { formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '../format';
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
 import { extractPreviewUrls } from '../link-preview';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { ChatFilePreview } from './ChatFilePreview';
+import { ForwardMessageDialog, PinnedMessagesDialog } from './MessageToolsDialogs';
+import { markMessageUnread, useMessageActions, useSetMessageReminder, useToggleMessageAction } from '../message-tools';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -27,7 +31,21 @@ interface MessageItemProps {
   highlighted?: boolean;
 }
 
-export const MessageItem = memo(function MessageItem({
+export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
+  const { message, byId } = props;
+  if (message.author_kind === 'system' && message.metadata?.event === 'user_joined_flow') {
+    const savedName = message.metadata.subject_name;
+    const name = (message.user_id ? byId.get(message.user_id)?.full_name : undefined) ?? (typeof savedName === 'string' ? savedName : 'A teammate');
+    return <div id={`m-${message.id}`} role="note" className="mx-4 my-2 flex items-center gap-3 rounded-lg border border-primary/15 bg-primary/[0.04] px-3 py-2.5">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><UserRoundPlus className="h-[18px] w-[18px]" aria-hidden /></span>
+      <div className="min-w-0 flex-1"><p className="text-[13px] text-foreground"><span className="font-semibold">{name}</span> joined Flow</p><p className="text-[11px] text-muted-foreground">You can message each other here.</p></div>
+      <time className="shrink-0 self-start text-[11px] text-muted-foreground" dateTime={message.created_at}>{timeLabel(message.created_at)}</time>
+    </div>;
+  }
+  return <RegularMessageItem {...props} />;
+});
+
+function RegularMessageItem({
   message,
   compact,
   byId,
@@ -40,6 +58,13 @@ export const MessageItem = memo(function MessageItem({
   const { user, session } = useAuth();
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [pinsOpen, setPinsOpen] = useState(false);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { data: actions } = useMessageActions(message.channel_id);
+  const toggleAction = useToggleMessageAction();
+  const setReminder = useSetMessageReminder();
   const editMessage = useEditMessage();
   const deleteMessage = useDeleteMessage();
   const toggleReaction = useToggleReaction();
@@ -50,7 +75,12 @@ export const MessageItem = memo(function MessageItem({
   const mine = message.user_id === user?.id;
   const isAdmin = user?.accessRole === 'admin';
   const deleted = Boolean(message.deleted_at);
-  const isFlowJoin = message.author_kind === 'system' && message.metadata?.event === 'user_joined_flow';
+  const rootId = message.parent_id ?? message.id;
+  const isSaved = actions?.saved.has(message.id) ?? false;
+  const isPinned = actions?.pinned.has(message.id) ?? false;
+  const isMuted = actions?.muted.has(rootId) ?? false;
+  const reminder = actions?.reminders.get(message.id);
+  const forwarded = message.metadata?.forwarded_from as { author?: string } | undefined;
 
   const reactionGroups = groupReactions(message.reactions, user?.id);
 
@@ -66,24 +96,18 @@ export const MessageItem = memo(function MessageItem({
     toast.success('Link copied');
   };
 
-  if (isFlowJoin) {
-    const savedName = message.metadata.subject_name;
-    const name = author?.full_name ?? (typeof savedName === 'string' ? savedName : 'A teammate');
-    return (
-      <div id={`m-${message.id}`} role="note" className="mx-4 my-2 flex items-center gap-3 rounded-lg border border-primary/15 bg-primary/[0.04] px-3 py-2.5">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <UserRoundPlus className="h-[18px] w-[18px]" aria-hidden />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-[13px] text-foreground"><span className="font-semibold">{name}</span> joined Flow</p>
-          <p className="text-[11px] text-muted-foreground">You can message each other here.</p>
-        </div>
-        <time className="shrink-0 self-start text-[11px] text-muted-foreground" dateTime={message.created_at}>
-          {timeLabel(message.created_at)}
-        </time>
-      </div>
-    );
-  }
+  const act = async (kind: 'saved' | 'pinned' | 'muted', active: boolean) => {
+    try {
+      await toggleAction.mutateAsync({ message, kind, active });
+      toast.success(kind === 'saved' ? active ? 'Removed from saved' : 'Saved for later' : kind === 'pinned' ? active ? 'Message unpinned' : 'Message pinned' : active ? 'Reply notifications on' : 'Reply notifications off');
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not update message'); }
+  };
+  const remind = async (minutes?: number) => {
+    try {
+      await setReminder.mutateAsync({ message, currentId: reminder?.id, remindAt: minutes ? new Date(Date.now() + minutes * 60_000).toISOString() : undefined });
+      toast.success(minutes ? 'Reminder set' : 'Reminder removed');
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not set reminder'); }
+  };
 
   return (
     <div
@@ -118,6 +142,9 @@ export const MessageItem = memo(function MessageItem({
             </time>
           </div>
         ) : null}
+
+        {forwarded?.author && !deleted ? <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground"><Forward className="h-3 w-3" />Forwarded from <span className="font-medium text-foreground">{forwarded.author}</span></div> : null}
+        {isPinned && !deleted ? <button type="button" onClick={() => setPinsOpen(true)} className="mb-1 flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"><Pin className="h-3 w-3" />Pinned</button> : null}
 
         {editing ? (
           <div className="py-1">
@@ -202,7 +229,7 @@ export const MessageItem = memo(function MessageItem({
       {!editing && !deleted && !message.pending ? (
         <div
           className={cn(
-            'absolute -top-3 right-4 z-10 hidden items-center rounded-md border border-border bg-popover p-0.5 shadow-sm group-hover:flex',
+            'absolute -top-3 right-4 z-10 flex items-center rounded-md border border-border bg-popover p-0.5 shadow-sm sm:hidden sm:group-hover:flex sm:group-focus-within:flex',
             menuOpen && 'flex',
           )}
         >
@@ -241,10 +268,18 @@ export const MessageItem = memo(function MessageItem({
                 <MoreHorizontal className="h-4 w-4" />
               </ActionButton>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent align="end" className="w-64">
+              {!message.parent_id ? <DropdownMenuItem onSelect={() => void markMessageUnread(message).then(() => { navigate('/home'); void queryClient.invalidateQueries({ queryKey: chatKeys.channels() }); }).catch((error) => toast.error(error instanceof Error ? error.message : 'Could not mark unread'))}><MailOpen className="mr-2 h-4 w-4" />Mark unread</DropdownMenuItem> : null}
+              <DropdownMenuItem onSelect={() => void act('saved', isSaved)}><Bookmark className="mr-2 h-4 w-4" />{isSaved ? 'Remove from saved' : 'Add to saved'}</DropdownMenuItem>
+              <DropdownMenuSub><DropdownMenuSubTrigger><Clock3 className="mr-2 h-4 w-4" />{reminder ? 'Change reminder' : 'Add a reminder'}</DropdownMenuSubTrigger><DropdownMenuSubContent className="w-48">{[[20, 'In 20 minutes'], [60, 'In 1 hour'], [1440, 'Tomorrow'], [10080, 'Next week']].map(([minutes, label]) => <DropdownMenuItem key={minutes} onSelect={() => void remind(Number(minutes))}>{label}</DropdownMenuItem>)}{reminder ? <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => void remind()}>Remove reminder</DropdownMenuItem></> : null}</DropdownMenuSubContent></DropdownMenuSub>
+              <DropdownMenuItem onSelect={() => void act('muted', isMuted)}><BellOff className="mr-2 h-4 w-4" />{isMuted ? 'Turn on notifications for replies' : 'Turn off notifications for replies'}</DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void copyLink()}>
                 <Link2 className="mr-2 h-4 w-4" /> Copy link
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void navigator.clipboard.writeText(tokensToNames(message.body, byId)).then(() => toast.success('Message copied')).catch(() => toast.error('Could not copy message'))}><Copy className="mr-2 h-4 w-4" />Copy message</DropdownMenuItem>
+              {!readOnly ? <DropdownMenuItem onSelect={() => setForwardOpen(true)}><Forward className="mr-2 h-4 w-4" />Forward message</DropdownMenuItem> : null}
+              {!readOnly ? <DropdownMenuItem onSelect={() => void act('pinned', isPinned)}><Pin className="mr-2 h-4 w-4" />{isPinned ? 'Unpin from conversation' : 'Pin to this conversation'}</DropdownMenuItem> : null}
               {mine && !readOnly ? (
                 <DropdownMenuItem onSelect={() => setEditing(true)}>
                   <Pencil className="mr-2 h-4 w-4" /> Edit message
@@ -267,9 +302,11 @@ export const MessageItem = memo(function MessageItem({
           </DropdownMenu>
         </div>
       ) : null}
+      {forwardOpen ? <ForwardMessageDialog message={message} onClose={() => setForwardOpen(false)} /> : null}
+      {pinsOpen ? <PinnedMessagesDialog channelId={message.channel_id} onClose={() => setPinsOpen(false)} /> : null}
     </div>
   );
-});
+}
 
 
 const ActionButton = forwardRef<HTMLButtonElement, { label: string } & ComponentProps<'button'>>(
@@ -297,18 +334,19 @@ ActionButton.displayName = 'ActionButton';
 function AttachmentView({ file }: { file: Attachment }) {
   const { data: link, isSuccess, isError } = useFileLink(file.storage_path);
   const [broken, setBroken] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const url = link?.url;
   const unavailable = isError || (isSuccess && !link);
   const isImage = file.mime_type?.startsWith('image/') && file.mime_type !== 'image/svg+xml';
   if (isImage && !broken && !unavailable) {
     return (
-      <a href={url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded-md border border-border bg-muted">
+      <><button type="button" onClick={() => setPreviewOpen(true)} className="block overflow-hidden rounded-md border border-border bg-muted text-left" aria-label={`Preview ${file.file_name}`}>
         {url ? (
           <img src={url} alt={file.file_name} loading="lazy" onError={() => setBroken(true)} className="max-h-64 max-w-[360px] object-contain" />
         ) : (
           <div className="h-32 w-48 animate-pulse" />
         )}
-      </a>
+      </button>{previewOpen ? <ChatFilePreview file={file} onClose={() => setPreviewOpen(false)} /> : null}</>
     );
   }
   if (file.mime_type?.startsWith('audio/') && !broken && !unavailable) {
@@ -328,11 +366,9 @@ function AttachmentView({ file }: { file: Attachment }) {
     );
   }
   return (
-    <a
-      href={link?.download}
-      target="_blank"
-      rel="noreferrer noopener"
-      download={file.file_name}
+    <><button
+      type="button"
+      onClick={() => setPreviewOpen(true)}
       className="flex w-64 items-center gap-2.5 rounded-md border border-border bg-card px-3 py-2 hover:bg-muted/50"
     >
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-primary/10 text-primary">
@@ -342,7 +378,7 @@ function AttachmentView({ file }: { file: Attachment }) {
         <span className="block truncate text-[13px] font-medium">{file.file_name}</span>
         <span className="block text-[11px] text-muted-foreground">{unavailable ? 'Not available right now' : formatBytes(file.size_bytes)}</span>
       </span>
-    </a>
+    </button>{previewOpen ? <ChatFilePreview file={file} onClose={() => setPreviewOpen(false)} /> : null}</>
   );
 }
 

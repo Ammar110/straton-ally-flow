@@ -68,6 +68,7 @@ import {
 } from "../channel-resources";
 import type { DirectoryPerson } from "../types";
 import { LinkPreviewCard } from "./LinkPreviewCard";
+import { ChatFilePreview } from "./ChatFilePreview";
 
 const icons = {
   canvas: FileText,
@@ -1340,12 +1341,14 @@ function FileCard({
   file: {
     storage_path: string;
     file_name: string;
+    mime_type: string | null;
     size_bytes: number | null;
     message_id: string;
   };
   channelId: string;
 }) {
   const { data: link, isSuccess, isError: failed } = useFileLink(file.storage_path);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const url = link?.url;
   const isError = failed || (isSuccess && !link);
   return (
@@ -1354,7 +1357,7 @@ function FileCard({
         <FileText className="h-5 w-5" />
       </span>
       <div className="min-w-0 flex-1">
-        {url ? <a href={url} target="_blank" rel="noreferrer noopener" className="block truncate text-sm font-medium hover:text-primary hover:underline">{file.file_name}</a> : <span className="block truncate text-sm font-medium">{file.file_name}</span>}
+        <button type="button" onClick={() => setPreviewOpen(true)} className="block max-w-full truncate text-left text-sm font-medium hover:text-primary hover:underline">{file.file_name}</button>
         <span className="text-xs text-muted-foreground">
           {isError ? 'File unavailable' : url ? formatBytes(file.size_bytes) : 'Preparing download…'}
         </span>
@@ -1365,6 +1368,7 @@ function FileCard({
       >
         Message
       </Link>
+      {previewOpen ? <ChatFilePreview file={file} onClose={() => setPreviewOpen(false)} /> : null}
     </div>
   );
 }
