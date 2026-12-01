@@ -34,6 +34,7 @@ import { ThreadPane } from './components/ThreadPane';
 import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
 import { useHuddleStatus, type HuddleTarget } from './huddle-api';
+import { useDriveStatus } from '@/features/drive/api';
 
 const HuddleSession = lazy(() => import('./Huddle').then((module) => ({ default: module.HuddleSession })));
 
@@ -132,6 +133,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
   const dmMembersReady = !isDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
   const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
   const huddleStatus = useHuddleStatus(channelId, isMember);
+  const driveStatus = useDriveStatus();
   const invitedRoomSid = searchParams.get('huddle') === 'join' ? searchParams.get('room') : null;
   const isPrivileged = user?.accessRole === 'admin' || user?.accessRole === 'manager';
   const canPost = isMember && dmMembersReady && !inactiveDm && (meta?.posting_policy !== 'managers' || isPrivileged);
@@ -391,6 +393,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
               key={channelId}
               channelId={channelId}
               people={people}
+              maxFileBytes={driveStatus.data?.maxFileBytes}
               placeholder={`Message ${prefix}${title}`}
               onTypingChange={typing.notifyTyping}
               onRecordingChange={typing.notifyRecording}
@@ -440,6 +443,7 @@ function ChannelView({ channelId, onStartHuddle }: { channelId: string; onStartH
           canPost={canPost}
           canReact={isMember && dmMembersReady && !inactiveDm}
           readOnly={isDm && (!dmMembersReady || inactiveDm)}
+          maxFileBytes={driveStatus.data?.maxFileBytes}
           onClose={closeThread}
         />
       ) : null}

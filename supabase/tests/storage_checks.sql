@@ -87,7 +87,8 @@ SELECT pg_temp.expect('admin uploads a logo', $q$SELECT pg_temp.up('l1', 'adm', 
 SELECT pg_temp.expect('member cannot upload a logo', $q$SELECT pg_temp.up('x', 'a', 'logo', 'a', 'image/png')$q$, '42501');
 SELECT pg_temp.expect('unknown kind refused', $q$SELECT pg_temp.up('x', 'adm', 'nope', 'adm')$q$, '42501');
 SELECT pg_temp.expect('drive kind cannot be started here', $q$SELECT pg_temp.up('x', 'adm', 'drive', 'adm')$q$, '42501');
-SELECT pg_temp.expect('size limit applies', $q$SELECT pg_temp.up('x', 'a', 'chat', 'priv', 'application/pdf', 26214401)$q$, '22023');
+SELECT pg_temp.expect('chat files above 25 MB are allowed', $q$SELECT pg_temp.up('f_big', 'a', 'chat', 'priv', 'application/pdf', 26214401)$q$, 'ok');
+SELECT pg_temp.expect('task size limit still applies', $q$SELECT pg_temp.up('x', 'a', 'task', 'proj', 'application/pdf', 26214401)$q$, '22023');
 
 -- ------------------------------------------------------------ nothing reachable from the browser
 SET LOCAL ROLE authenticated;

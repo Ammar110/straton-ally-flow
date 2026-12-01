@@ -17,11 +17,12 @@ Apply these to a staging copy first, in this order:
 2. `supabase/migrations/20261201000001_storage_in_drive.sql`
 3. `supabase/migrations/20261201235900_drive_settings.sql`
 4. `supabase/migrations/20261201235910_department_drives.sql`
+5. `supabase/migrations/20261202000001_remove_chat_upload_limit.sql`
 
 Then run `drive_checks.sql`, `storage_checks.sql`, `drive_settings_checks.sql` and `department_drives_checks.sql` from `supabase/tests` there. Every line must say PASS.
 They roll themselves back, but never run them on production.
 
-Then apply all four to production, before deploying the new version. The current version keeps working with them.
+Then apply all five to production, before deploying the new version. The current version keeps working with them.
 All can be run again safely. (The first was briefly named `20261130000001_drive.sql`, a number another migration already used.)
 
 ## 2. Connect Telegram
@@ -151,7 +152,7 @@ elsewhere. The container's terminal in Coolify is the right place.
 - **Deleting a chat message, attachment, task or photo** removes its file from Telegram within about an hour. It does not go
   through the trash. Uploads that were never posted are removed after two days.
 - **Memory:** the server keeps up to 64 MB of recently viewed images in memory. Nothing is written to its disk.
-- **Limits** per file: chat and tasks 25 MB, old work module 10 MB, photos and logos 5 MB (as before). Drive: `DRIVE_MAX_FILE_MB`.
+- **Limits** per file: Drive and chat use Telegram's `DRIVE_MAX_FILE_MB` (up to 2,000 MB, or 4,000 MB with Telegram Premium), tasks 25 MB, old work module 10 MB, photos and logos 5 MB.
 - **Trash** is purged hourly after `DRIVE_TRASH_DAYS`. Purging deletes the Telegram message and can't be undone.
 - **Proxy stopped working:** Drive, Storage connection, Change proxy. No new sign-in is needed.
 - **Changing `DRIVE_SIGNING_SECRET`** only invalidates open download links. **Never change `DRIVE_ENCRYPTION_KEY`.**
