@@ -32,6 +32,13 @@ All can be run again safely. (The first was briefly named `20261130000001_drive.
 4. Press **Send code**, enter the code, then the two-step password.
 5. In Telegram, add a second company account as an admin of the new channel "Flow Drive storage".
 
+**Accounts that can't create channels.** When Telegram limits an account (`USER_RESTRICTED`, after spam reports) or it is in too
+many channels, Flow keeps the files in the account's Saved Messages instead, as the old drive did. Everything works the same,
+but a second account can't look after the files, so never delete the `.bin` files there. Send `/start` to @SpamBot in Telegram to
+see the limit. The choice is made at the first sign-in and then stays.
+
+After signing in, Flow stores, reads and deletes a small test file and shows a problem if that fails.
+
 Flow makes the private channel and the file key itself and reconnects after every restart and redeploy.
 
 Use a new sign-in, as above, rather than the old app's session file, and never run one session in two places: Telegram can

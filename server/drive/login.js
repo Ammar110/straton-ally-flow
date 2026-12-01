@@ -3,6 +3,7 @@
 // is logged, and nothing is kept once the sign-in is finished or abandoned.
 import { randomUUID } from 'node:crypto';
 import { Long, tl } from '@mtcute/node';
+import { SAVED_MESSAGES } from './config.js';
 import { proxyTransport } from './telegram.js';
 
 const KEEP_MS = 15 * 60_000;
@@ -25,6 +26,7 @@ const MESSAGES = {
   PHONE_CODE_EXPIRED: 'That code has expired. Start again.',
   PASSWORD_HASH_INVALID: 'That password is not correct.',
   CHANNELS_TOO_MUCH: 'This account is in too many channels to create another one.',
+  USER_RESTRICTED: 'Telegram has limited this account. Open the @SpamBot chat in Telegram to see why and for how long.',
   AUTH_KEY_DUPLICATED: 'Telegram closed the connection because it was used in two places. Sign in again.',
 };
 
@@ -92,13 +94,21 @@ export function readSignIn(input) {
 /** +92•••••••67: enough to recognise, not enough to misuse. */
 export const maskPhone = (phone) => `${phone.slice(0, 3)}${'•'.repeat(Math.max(phone.length - 5, 0))}${phone.slice(-2)}`;
 
-/** The private channel that holds the files: the known one, checked, or a new one. */
+/** Refused for good, e.g. USER_RESTRICTED. Not a flood wait, a dead login or a problem on Telegram's side. */
+const isRefusal = (error) => tl.RpcError.is(error) && (error.code === 400 || error.code === 403);
+
+/**
+ * Where the files are kept: the known place, checked, or a new private
+ * channel. An account that Telegram doesn't allow to create channels (limited
+ * after spam reports, or in too many already) keeps them in Saved Messages.
+ */
 export async function storageChannel(client, known) {
+  if (known?.id === SAVED_MESSAGES) return known;
   if (known) {
     const found = await client
       .call({ _: 'channels.getChannels', id: [{ _: 'inputChannel', channelId: Number(known.id), accessHash: Long.fromString(known.accessHash) }] })
       .catch((error) => {
-        if (tl.RpcError.is(error) && error.code < 500 && error.code !== 420) return null;
+        if (isRefusal(error)) return null;
         throw error;
       });
     const channel = found?.chats?.[0];
@@ -107,10 +117,16 @@ export async function storageChannel(client, known) {
     }
     return known;
   }
-  const updates = await client.call({
-    _: 'channels.createChannel', broadcast: true, title: CHANNEL_TITLE,
-    about: 'File storage for Flow. Do not delete messages here: they are the files.',
-  });
+  let updates;
+  try {
+    updates = await client.call({
+      _: 'channels.createChannel', broadcast: true, title: CHANNEL_TITLE,
+      about: 'File storage for Flow. Do not delete messages here: they are the files.',
+    });
+  } catch (error) {
+    if (!isRefusal(error)) throw error;
+    return { id: SAVED_MESSAGES, accessHash: '0' };
+  }
   const channel = updates.chats?.find((c) => c._ === 'channel');
   if (!channel?.accessHash) throw new SetupError('Telegram did not create the storage channel. Try again.');
   return { id: String(channel.id), accessHash: channel.accessHash.toString() };

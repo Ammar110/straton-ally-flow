@@ -51,7 +51,7 @@ export function fileKeyFor({ saved, has_files: hasFiles }, env) {
 export function channelFor({ saved, has_files: hasFiles }, env) {
   if (saved) return { id: saved.channel_id, accessHash: saved.channel_access_hash };
   const { TELEGRAM_CHANNEL_ID: id, TELEGRAM_CHANNEL_ACCESS_HASH: accessHash } = env;
-  if (/^[1-9]\d*$/.test(id ?? '') && /^-?\d+$/.test(accessHash ?? '')) return { id, accessHash };
+  if (/^\d+$/.test(id ?? '') && /^-?\d+$/.test(accessHash ?? '')) return { id, accessHash };
   if (hasFiles) throw new Error(DEPENDS_ON_ENV);
   return null;
 }

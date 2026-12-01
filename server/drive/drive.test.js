@@ -38,7 +38,7 @@ describe('config', () => {
   });
   it.each([
     ['DRIVE_ENCRYPTION_KEY', 'short'], ['DRIVE_SIGNING_SECRET', 'short'], ['TELEGRAM_API_ID', 'abc'],
-    ['TELEGRAM_CHANNEL_ID', '-100x'], ['TELEGRAM_CHANNEL_ACCESS_HASH', 'abc'], ['DRIVE_MAX_FILE_MB', '0'], ['DRIVE_TRASH_DAYS', '-1'],
+    ['TELEGRAM_CHANNEL_ID', '-100x'], ['TELEGRAM_CHANNEL_ID', '-1'], ['TELEGRAM_CHANNEL_ACCESS_HASH', 'abc'], ['DRIVE_MAX_FILE_MB', '0'], ['DRIVE_TRASH_DAYS', '-1'],
   ])('turns off instead of crashing on a bad %s', (name, value) => {
     expect(readDriveConfig({ ...env, [name]: value }).enabled).toBe(false);
   });
@@ -165,6 +165,32 @@ describe('telegram', () => {
     return Buffer.concat(out);
   };
   const serve = (r) => ({ _: 'upload.file', bytes: data.subarray(r.offset, r.offset + r.limit) });
+
+  it('keeps files in Saved Messages when that is where they go, and nowhere else', async () => {
+    let from = 42;
+    const calls = [];
+    const client = {
+      importSession: async () => {}, connect: async () => {}, destroy: async () => {}, getMe: async () => ({ id: 42 }),
+      call: async (r) => {
+        calls.push(r);
+        if (r._ === 'messages.sendMedia') return { _: 'updates', updates: [{ _: 'updateNewMessage', message: { id: 31 } }] };
+        return r._ === 'messages.getMessages' ? { messages: [doc({ peerId: { _: 'peerUser', userId: from } })] } : null;
+      },
+    };
+    const t = createTelegram({ session: 's', channelId: 0, channelAccessHash: '0' }, { createClient: () => client });
+    expect(t.inSaved).toBe(true);
+    expect(await t.sendDocument({ fileId: '1', randomId: '2', totalParts: 1, totalBytes: 5, caption: 'x' })).toBe(31);
+    expect(calls[0].peer).toEqual({ _: 'inputPeerSelf' });
+    expect(await t.locate('channel', 9)).toMatchObject({ size: 1300000 });
+    await t.deleteMessage('channel', 9);
+    expect(calls.at(-1)).toMatchObject({ _: 'messages.deleteMessages', id: [9] });
+    // An id that belongs to a conversation with somebody must never be read or deleted.
+    from = 43;
+    const before = calls.length;
+    expect(await t.locate('channel', 9)).toBeNull();
+    await t.deleteMessage('channel', 9);
+    expect(calls.slice(before).map((c) => c._)).toEqual(['messages.getMessages', 'messages.getMessages']);
+  });
 
   it('picks the largest size of a compressed photo', () => {
     const media = { _: 'messageMediaPhoto', photo: { _: 'photo', id: 1, accessHash: 1, fileReference: ref, dcId: 4, sizes: [
