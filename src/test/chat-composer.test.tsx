@@ -95,4 +95,23 @@ describe('chat composer', () => {
       else delete (URL as typeof URL & { revokeObjectURL?: typeof URL.revokeObjectURL }).revokeObjectURL;
     }
   });
+
+  it('allows chat attachments larger than 25 MB and respects maxFileBytes when provided', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const { container, rerender } = render(<Composer people={[]} placeholder="Message team" onSubmit={onSubmit} autoFocus={false} />);
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const thirtyMb = new File(['x'], 'presentation.pdf', { type: 'application/pdf' });
+    Object.defineProperty(thirtyMb, 'size', { value: 30 * 1024 * 1024 });
+
+    fireEvent.change(fileInput, { target: { files: [thirtyMb] } });
+    expect(screen.getByText('presentation.pdf')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ files: [thirtyMb] }));
+
+    const tooBig = new File(['x'], 'archive.zip', { type: 'application/zip' });
+    Object.defineProperty(tooBig, 'size', { value: 60 * 1024 * 1024 });
+    rerender(<Composer people={[]} placeholder="Message team" onSubmit={onSubmit} maxFileBytes={50 * 1024 * 1024} autoFocus={false} />);
+    fireEvent.change(fileInput, { target: { files: [tooBig] } });
+    expect(screen.queryByText('archive.zip')).not.toBeInTheDocument();
+  });
 });

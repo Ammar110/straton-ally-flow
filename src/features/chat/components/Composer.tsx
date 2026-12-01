@@ -33,7 +33,6 @@ const ASSISTANT_PERSON: DirectoryPerson = {
   status: 'active',
 };
 
-const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MENTION_QUERY = /(^|\s)@([^\s@][^@\n]{0,30})?$/;
 
 export interface ComposerSubmit {
@@ -56,6 +55,7 @@ interface ComposerProps {
   compact?: boolean;
   channelId?: string;
   parentId?: string | null;
+  maxFileBytes?: number;
   onTypingChange?: (active: boolean) => void;
   onRecordingChange?: (kind: 'audio' | 'video' | null) => void;
 }
@@ -73,6 +73,7 @@ export function Composer({
   compact,
   channelId,
   parentId,
+  maxFileBytes = Infinity,
   onTypingChange,
   onRecordingChange,
 }: ComposerProps) {
@@ -190,8 +191,8 @@ export function Composer({
         toast.error(`${file.name} is empty`);
         continue;
       }
-      if (file.size > MAX_FILE_BYTES) {
-        toast.error(`${file.name} is larger than 25 MB`);
+      if (Number.isFinite(maxFileBytes) && file.size > maxFileBytes) {
+        toast.error(`${file.name} is larger than ${formatBytes(maxFileBytes)}`);
         continue;
       }
       next.push(file);
@@ -249,9 +250,9 @@ export function Composer({
       discardRecordingRef.current = false;
       recorder.ondataavailable = (event) => {
         if (event.data.size) chunksRef.current.push(event.data);
-        if (chunksRef.current.reduce((total, chunk) => total + chunk.size, 0) > MAX_FILE_BYTES) {
+        if (Number.isFinite(maxFileBytes) && chunksRef.current.reduce((total, chunk) => total + chunk.size, 0) > maxFileBytes) {
           discardRecordingRef.current = true;
-          toast.error('Recording reached the 25 MB attachment limit');
+          toast.error(`Recording reached the ${formatBytes(maxFileBytes)} attachment limit`);
           if (recorder.state === 'recording') recorder.stop();
         }
       };

@@ -35,6 +35,7 @@ describe('chat attachments', () => {
     ['voice clip', 'audio/webm;codecs=opus', 5],
     ['short video clip', 'video/webm', 5],
     ['long video clip', 'video/webm;codecs=vp8,opus', 20 * 1024 * 1024],
+    ['large document above 25 MB', 'application/pdf', 30 * 1024 * 1024],
     ['document', 'application/pdf', 5],
   ])('stores a %s in the drive storage, in chunks and with progress', async (_name, type, size) => {
     fakeServer(size);

@@ -20,10 +20,11 @@ interface ThreadPaneProps {
   canPost: boolean;
   canReact: boolean;
   readOnly?: boolean;
+  maxFileBytes?: number;
   onClose: () => void;
 }
 
-export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, onClose }: ThreadPaneProps) {
+export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, maxFileBytes, onClose }: ThreadPaneProps) {
   const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
@@ -113,6 +114,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
             channelId={parent.channel_id}
             parentId={parentId}
             people={people}
+            maxFileBytes={maxFileBytes}
             placeholder="Reply…"
             onTypingChange={typing.notifyTyping}
             onRecordingChange={typing.notifyRecording}
