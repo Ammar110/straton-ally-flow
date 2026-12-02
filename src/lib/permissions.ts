@@ -6,6 +6,7 @@ import type { AccessRole, AuthUser } from '@/lib/auth';
  */
 export type Permission =
   | 'chat.use'
+  | 'mail.use'
   | 'projects.use'
   | 'projects.create'
   | 'drive.use'
@@ -26,6 +27,7 @@ export type Permission =
 const ROLE_PERMISSIONS: Record<AccessRole, ReadonlySet<Permission>> = {
   member: new Set<Permission>([
     'chat.use',
+    'mail.use',
     'projects.use',
     'drive.use',
     'attendance.self',
@@ -33,6 +35,7 @@ const ROLE_PERMISSIONS: Record<AccessRole, ReadonlySet<Permission>> = {
   ]),
   manager: new Set<Permission>([
     'chat.use',
+    'mail.use',
     'projects.use',
     'drive.use',
     'projects.create',
@@ -45,6 +48,7 @@ const ROLE_PERMISSIONS: Record<AccessRole, ReadonlySet<Permission>> = {
   ]),
   admin: new Set<Permission>([
     'chat.use',
+    'mail.use',
     'projects.use',
     'drive.use',
     'projects.create',

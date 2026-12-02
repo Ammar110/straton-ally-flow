@@ -30,6 +30,7 @@ import {
 const ChatSidebar = lazy(() => import('@/features/chat/components/ChatSidebar'));
 const ProjectsSidebar = lazy(() => import('@/features/projects/components/ProjectsSidebar'));
 const DriveSidebar = lazy(() => import('@/features/drive/components/DriveSidebar'));
+const MailSidebar = lazy(() => import('@/features/mail/components/MailSidebar'));
 const UploadTray = lazy(() => import('@/features/drive/components/UploadTray'));
 
 const SIDEBAR_KEY = 'flow.sidebar.collapsed';
@@ -242,6 +243,10 @@ export function AppShell() {
           <Suspense fallback={null}>
             <DriveSidebar />
           </Suspense>
+        ) : activeRail?.id === 'mail' ? (
+          <Suspense fallback={null}>
+            <MailSidebar />
+          </Suspense>
         ) : (
           <SidebarLinks sections={sections} />
         )}
@@ -347,6 +352,10 @@ export function AppShell() {
             ) : activeRail?.id === 'drive' ? (
               <Suspense fallback={null}>
                 <DriveSidebar onNavigate={() => setMobileNavOpen(false)} />
+              </Suspense>
+            ) : activeRail?.id === 'mail' ? (
+              <Suspense fallback={null}>
+                <MailSidebar onNavigate={() => setMobileNavOpen(false)} />
               </Suspense>
             ) : (
               <SidebarLinks sections={sections} onNavigate={() => setMobileNavOpen(false)} />

@@ -38,6 +38,7 @@ const SharePage = lazy(() => import("./features/drive/SharePage"));
 
 // Workspace (new modules)
 const ChatPage = lazy(() => import("./features/chat/ChatPage"));
+const MailPage = lazy(() => import("./features/mail/MailPage"));
 const ProjectsHome = lazy(() => import("./features/projects/ProjectsHome"));
 const MyTasksPage = lazy(() => import("./features/projects/MyTasksPage"));
 const ProjectPage = lazy(() => import("./features/projects/ProjectPage"));
@@ -157,6 +158,7 @@ const App = () => (
                   }
                 >
                   <Route path="/chat/:channelId?" element={<ProtectedRoute require="chat.use"><ChatPage /></ProtectedRoute>} />
+                  <Route path="/mail/:accountId?" element={<ProtectedRoute require="mail.use"><MailPage /></ProtectedRoute>} />
                   <Route path="/projects" element={<ProtectedRoute require="projects.use"><ProjectsHome /></ProtectedRoute>} />
                   <Route path="/projects/my-tasks" element={<ProtectedRoute require="projects.use"><MyTasksPage /></ProtectedRoute>} />
                   <Route path="/projects/:projectId" element={<ProtectedRoute require="projects.use"><ProjectPage /></ProtectedRoute>} />

@@ -9,6 +9,7 @@ import {
   Home,
   KanbanSquare,
   LayoutDashboard,
+  Mail,
   MessagesSquare,
   Settings,
   ShieldCheck,
@@ -83,6 +84,7 @@ export function getRailItems(user: AuthUser): NavItem[] {
       ],
     },
     { id: 'chat', label: 'Chat', href: '/chat', icon: MessagesSquare, permission: 'chat.use', matchPrefixes: ['/chat'] },
+    { id: 'mail', label: 'Mail', href: '/mail', icon: Mail, permission: 'mail.use', matchPrefixes: ['/mail'] },
     {
       id: 'projects',
       label: 'Projects',
@@ -248,6 +250,9 @@ export function getSidebarSections(user: AuthUser, pathname: string): NavSection
   switch (active?.id) {
     case 'chat':
       sections = [{ id: 'channels', label: 'Channels', items: [], placeholder: 'Loading channels…' }];
+      break;
+    case 'mail':
+      sections = [{ id: 'mailboxes', label: 'Mailboxes', items: [], placeholder: 'Loading mailboxes…' }];
       break;
     case 'projects':
       sections = [{ id: 'projects', label: 'Projects', items: [], placeholder: 'Loading projects…' }];
