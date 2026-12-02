@@ -94,7 +94,7 @@ describe('previewing files of a message', () => {
   it('knows what it can show', () => {
     const kind = (name: string, mime: string | null) => previewKind(file('x', name, mime));
     expect([kind('a.png', 'image/png'), kind('A.JPG', null), kind('a.pdf', null), kind('a.docx', null), kind('a.mp4', 'video/mp4'), kind('a.csv', null), kind('a.xlsx', null)])
-      .toEqual(['image', 'image', 'pdf', 'docx', 'video', 'text', 'other']);
+      .toEqual(['image', 'image', 'pdf', 'docx', 'video', 'sheet', 'sheet']);
     expect([kind('a.svg', 'image/svg+xml'), kind('a.svg', null)]).toEqual(['other', 'other']);
   });
 });

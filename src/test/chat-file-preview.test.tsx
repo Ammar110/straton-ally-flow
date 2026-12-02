@@ -5,7 +5,8 @@ import { ChatFilePreview } from '@/features/chat/components/ChatFilePreview';
 vi.mock('@/features/chat/api', () => ({
   useFileLink: () => ({ data: { url: 'https://files.example/preview', download: 'https://files.example/download', type: null }, isLoading: false, error: null }),
 }));
-vi.mock('mammoth/mammoth.browser', () => ({ default: { convertToHtml: async () => ({ value: '<p>Safe document</p><img src="x" onerror="alert(1)"><script>alert(2)</script>' }) } }));
+const docx = vi.hoisted(() => ({ render: vi.fn() }));
+vi.mock('docx-preview', () => ({ renderAsync: docx.render }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,11 +28,25 @@ describe('chat file previews', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('https://files.example/preview', expect.objectContaining({ headers: { Range: 'bytes=0-524287' } })));
   });
 
-  it('sanitizes converted DOCX content before rendering', async () => {
+  it('lays out a Word document in a frame where nothing can run', async () => {
+    docx.render.mockImplementation(async (_data: ArrayBuffer, body: HTMLElement) => {
+      body.innerHTML = '<div class="docx-wrapper"><section class="docx"><p>Page one</p></section></div>';
+    });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) }));
     render(<ChatFilePreview file={{ file_name: 'report.docx', mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size_bytes: 16, storage_path: 'report' }} onClose={vi.fn()} />);
-    expect(await screen.findByText('Safe document')).toBeInTheDocument();
-    expect(document.body.querySelector('script')).toBeNull();
-    expect(document.body.querySelector('img')).not.toHaveAttribute('onerror');
+    const frame = await screen.findByTitle('Preview of report.docx');
+    await waitFor(() => expect(docx.render).toHaveBeenCalledOnce());
+    const options = docx.render.mock.calls[0][3];
+    expect(options).toMatchObject({ renderAltChunks: false, breakPages: true, ignoreFonts: false });
+    expect(frame.getAttribute('sandbox')).not.toMatch(/allow-scripts/);
+    await waitFor(() => expect((frame as HTMLIFrameElement).contentDocument?.body.textContent).toContain('Page one'));
+  });
+
+  it('shows a CSV file as a table', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new TextEncoder().encode('Name,Amount\n"Doe, Jane",1200\n').buffer }));
+    render(<ChatFilePreview file={{ file_name: 'pay.csv', mime_type: 'text/csv', size_bytes: 40, storage_path: 'pay' }} onClose={vi.fn()} />);
+    expect(await screen.findByRole('cell', { name: 'Doe, Jane' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '1200' })).toHaveClass('text-right');
+    expect(screen.getByRole('tab', { name: 'pay.csv' })).toHaveAttribute('aria-selected', 'true');
   });
 });

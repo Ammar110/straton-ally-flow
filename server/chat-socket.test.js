@@ -101,3 +101,43 @@ test('Socket.IO authenticates and routes typing, recording, and saved-message si
   assert.equal(stopEvent.active, false);
   assert.equal(stopEvent.sessionId, typingEvent.sessionId);
 });
+
+test('a deleted channel is announced to those who have it open, once it is really gone', async (t) => {
+  const server = createServer();
+  let exists = true;
+  const gateway = attachChatSocket(server, {
+    authenticate: async (token) => ({ userId: token, expiresAt: Date.now() + 60_000 }),
+    authorize: async () => ({ canRead: exists, canPost: exists }),
+    verifyMessage: async () => false,
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const sockets = [];
+  const client = async (token) => {
+    const socket = connect(url, { transports: ['websocket'], auth: { token }, reconnection: false });
+    sockets.push(socket);
+    await once(socket, 'connect');
+    return socket;
+  };
+  t.after(async () => {
+    sockets.forEach((socket) => socket.disconnect());
+    await new Promise((resolve) => gateway.close(resolve));
+  });
+  const admin = await client('admin');
+  const member = await client('member');
+  await acknowledge(admin, 'chat:join', { channelId, parentId: null });
+  await acknowledge(member, 'chat:join', { channelId, parentId: null });
+  const told = [];
+  member.on('chat:channel:removed', (event) => told.push(event));
+
+  // Still there: nobody is told anything.
+  admin.emit('chat:channel:removed', { channelId });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(told, []);
+
+  exists = false;
+  const removed = once(member, 'chat:channel:removed');
+  admin.emit('chat:channel:removed', { channelId });
+  assert.deepEqual((await removed)[0], { channelId });
+});

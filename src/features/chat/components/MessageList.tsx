@@ -7,6 +7,7 @@ import { messageReceipt, useChannelReaders, useSeenMarker } from '../receipts';
 import type { ChatMessage, DirectoryPerson } from '../types';
 import { cn } from '@/lib/utils';
 import { MessageItem } from './MessageItem';
+import { OutgoingMessages } from './OutgoingMessages';
 
 const GROUP_WINDOW_MS = 5 * 60_000;
 /** This close to the end somebody is reading along. */
@@ -265,6 +266,7 @@ export function MessageList({
             })}
           </section>
         ))}
+        <OutgoingMessages channelId={channelId} parentId={null} byId={byId} onQueued={toNewest} />
         <div ref={endRef} aria-hidden />
       </div>
     </div>

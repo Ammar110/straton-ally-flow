@@ -9,6 +9,7 @@ import type { ChatMessage, DirectoryPerson } from '../types';
 import { Composer, type ComposerHandle } from './Composer';
 import { FileDropOverlay, useFileDropZone } from './FileDropOverlay';
 import { MessageItem } from './MessageItem';
+import { OutgoingMessages, useSendWhenUploaded } from './OutgoingMessages';
 import { shouldGroup } from './MessageList';
 import { TypingIndicator } from './TypingIndicator';
 
@@ -34,6 +35,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
   const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
+  const sendWhenUploaded = useSendWhenUploaded();
   const endRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -117,6 +119,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
                 {...messageReceipt(reply, readers, oneToOne, user?.id)}
               />
             ))}
+            <OutgoingMessages channelId={parent.channel_id} parentId={parentId} byId={byId} onQueued={() => endRef.current?.scrollIntoView?.({ block: 'end' })} />
             </> : null}
             <div ref={endRef} />
           </>
@@ -136,7 +139,12 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
             placeholder="Reply…"
             onTypingChange={typing.notifyTyping}
             onRecordingChange={typing.notifyRecording}
-            onSubmit={async ({ body, mentions, files, onUploadProgress }) => {
+            onSubmit={async ({ body, mentions, files, uploads, onUploadProgress }) => {
+              if (uploads.length > 0 && user) {
+                const live = socket;
+                sendWhenUploaded(() => live, { channelId: parent.channel_id, parentId, userId: user.id, body, mentions, uploads });
+                return;
+              }
               const message = await send.mutateAsync({ channelId: parent.channel_id, parentId, body, mentions, files, onUploadProgress });
               if (socket?.connected) socket.emit('chat:message:sent', { channelId: parent.channel_id, parentId, messageId: message.id });
             }}

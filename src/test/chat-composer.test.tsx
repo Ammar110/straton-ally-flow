@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { Composer, type ComposerHandle } from '@/features/chat/components/Composer';
 import { FileDropOverlay, useFileDropZone } from '@/features/chat/components/FileDropOverlay';
 
+// Uploads that never finish: the composer only starts them.
+vi.mock('@/features/chat/uploadChatFile', () => ({ uploadChatFile: () => new Promise(() => {}) }));
 vi.mock('@/features/chat/api', () => ({
   useScheduledMessages: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
   useScheduleMessage: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -82,7 +84,7 @@ describe('chat composer', () => {
       expect(screen.getByLabelText('Live camera preview')).toBeInTheDocument();
       expect(onRecordingChange).toHaveBeenLastCalledWith('video');
 
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop and attach' })); });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Stop and attach/ })); });
       expect(screen.getByLabelText(/Preview video-clip-/)).toHaveAttribute('src', 'blob:clip-preview');
       expect(onRecordingChange).toHaveBeenLastCalledWith(null);
       expect(track.stop).toHaveBeenCalled();
