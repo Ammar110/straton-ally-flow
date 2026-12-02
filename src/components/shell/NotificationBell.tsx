@@ -1,14 +1,30 @@
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { supabase } from '@/integrations/supabase/client';
 import { Bell } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { getNotificationsHref } from './nav';
-import { useUnreadNotifications } from './useUnreadNotifications';
+import { unreadNotificationsKey, useUnreadNotifications } from './useUnreadNotifications';
 
 export function NotificationBell({ className }: { className?: string }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data: unread = 0 } = useUnreadNotifications();
+
+  // A new notification appears while the app is open, without waiting for a focus refresh.
+  useEffect(() => {
+    if (!user?.id) return;
+    const channel = supabase
+      .channel(`notifications:${user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'work_notifications', filter: `user_id=eq.${user.id}` }, () => {
+        void queryClient.invalidateQueries({ queryKey: unreadNotificationsKey(user.id) });
+      })
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [user?.id, queryClient]);
 
   if (!user) return null;
 

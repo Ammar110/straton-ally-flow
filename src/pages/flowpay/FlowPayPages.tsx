@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -284,7 +285,7 @@ export function FlowPayCompaniesPage() {
                     {isAdmin ? (
                       <div className="flex justify-end gap-1">
                         <Button size="icon" variant="ghost" onClick={() => { setEditing(company); setLogoFile(null); setForm({ name: company.name, email: company.email, address: company.address || "", phone: company.phone || "", website: company.website || "", logo_url: company.logo_url || "", payment_base_url: company.payment_base_url || "", tax_id: company.tax_id || "", logo_has_dark_bg: company.logo_has_dark_bg, is_active: company.is_active }); }}><Pencil className="h-4 w-4" /></Button>
-                        <Button size="icon" variant="ghost" onClick={async () => { if (window.confirm(`Delete ${company.name}?`)) { await deleteFlowPayCompany(company.id); await refresh(); } }}><Trash2 className="h-4 w-4" /></Button>
+                        <Button size="icon" variant="ghost" onClick={async () => { if (await confirmDialog({ title: `Delete ${company.name}?`, description: 'The company and its settings are removed. This cannot be undone.', confirmLabel: 'Delete', destructive: true })) { await deleteFlowPayCompany(company.id); await refresh(); } }}><Trash2 className="h-4 w-4" /></Button>
                       </div>
                     ) : null}
                   </TableCell>
@@ -371,7 +372,7 @@ export function FlowPayClientsPage() {
                   <TableCell><div className="font-medium">{client.name}</div><div className="text-xs text-muted-foreground">{client.company_name || "Individual"}</div></TableCell>
                   <TableCell><div>{client.email}</div><div className="text-xs text-muted-foreground">{client.phone}</div></TableCell>
                   <TableCell>{client.is_active ? <Badge className="badge-success">Active</Badge> : <Badge variant="outline">Archived</Badge>}</TableCell>
-                  <TableCell><div className="flex justify-end gap-1"><Button size="icon" variant="ghost" onClick={() => { setEditing(client); setForm({ name: client.name, email: client.email, company_name: client.company_name || "", phone: client.phone || "", address: client.address || "", notes: client.notes || "", is_active: client.is_active }); }}><Pencil className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={async () => { if (window.confirm(`Delete ${client.name}?`)) { await deleteFlowPayClient(client.id); await refresh(); } }}><Trash2 className="h-4 w-4" /></Button></div></TableCell>
+                  <TableCell><div className="flex justify-end gap-1"><Button size="icon" variant="ghost" onClick={() => { setEditing(client); setForm({ name: client.name, email: client.email, company_name: client.company_name || "", phone: client.phone || "", address: client.address || "", notes: client.notes || "", is_active: client.is_active }); }}><Pencil className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={async () => { if (await confirmDialog({ title: `Delete ${client.name}?`, description: 'The client is removed from FlowPay. This cannot be undone.', confirmLabel: 'Delete', destructive: true })) { await deleteFlowPayClient(client.id); await refresh(); } }}><Trash2 className="h-4 w-4" /></Button></div></TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -820,7 +821,13 @@ function InvoicesTable({
       return;
     }
 
-    if (!window.confirm(`Delete invoice ${invoice.invoice_number}? This cannot be undone.`)) return;
+    const confirmed = await confirmDialog({
+      title: `Delete invoice ${invoice.invoice_number}?`,
+      description: 'This cannot be undone.',
+      confirmLabel: 'Delete invoice',
+      destructive: true,
+    });
+    if (!confirmed) return;
 
     try {
       await deleteFlowPayInvoice(invoice.id);

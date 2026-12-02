@@ -45,6 +45,8 @@ interface MessageListProps {
   /** A chat between exactly two people shows ticks; everything else shows view counts. */
   oneToOne: boolean;
   isMember: boolean;
+  /** Channels can label messages; direct conversations cannot. */
+  isChannel?: boolean;
 }
 
 export function MessageList({
@@ -62,6 +64,7 @@ export function MessageList({
   openKey,
   oneToOne,
   isMember,
+  isChannel = false,
 }: MessageListProps) {
   const { user } = useAuth();
   const query = useChannelMessages(channelId);
@@ -267,6 +270,7 @@ export function MessageList({
                     highlighted={message.id === highlightId}
                     delivery={receipt.delivery}
                     views={receipt.views}
+                    isChannel={isChannel}
                   />
                 </div>
               );

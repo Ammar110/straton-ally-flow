@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { AlertCircle, AtSign, BarChart3, Bold, Check, ChevronDown, Code2, Italic, Link2, List, ListOrdered, Mic, Paperclip, Pilcrow, Plus, RotateCw, SendHorizontal, Smile, SquareCode, SquareSlash, Strikethrough, TextQuote, Underline, Video, X } from 'lucide-react';
+import { AlertCircle, AtSign, BarChart3, Bold, Check, ChevronDown, Code2, HardDrive, Italic, Link2, List, ListOrdered, Mic, Paperclip, Pilcrow, Plus, RotateCw, SendHorizontal, Smile, SquareCode, SquareSlash, Strikethrough, TextQuote, Underline, Video, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -26,6 +26,8 @@ import { PersonAvatar } from './PersonAvatar';
 import { InJamMark } from '../presence';
 import { cancelUpload, retryUpload, startUpload, useUploads, type ChatUpload } from '../chat-outbox';
 import { VideoRecordingPanel, VoiceRecordingPanel } from './RecordingPanel';
+import { AttachFromDriveDialog } from './AttachFromDriveDialog';
+import { clearDraft, readDraft, saveDraft } from '../drafts';
 
 /** Pseudo-person so "@assistant" shows up in mention suggestions. Never stored as a mention token. */
 const ASSISTANT_PERSON: DirectoryPerson = {
@@ -70,6 +72,8 @@ interface ComposerProps {
   channelId?: string;
   parentId?: string | null;
   maxFileBytes?: number;
+  /** Whose draft this box keeps while the conversation is left. No user, no draft. */
+  draftUserId?: string;
   onTypingChange?: (active: boolean) => void;
   onRecordingChange?: (kind: 'audio' | 'video' | null) => void;
   /** Shown in the empty box instead of the placeholder, which stays the accessible name. */
@@ -93,6 +97,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   channelId,
   parentId,
   maxFileBytes = Infinity,
+  draftUserId,
   onTypingChange,
   onRecordingChange,
   placeholderHint,
@@ -100,7 +105,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   replyingTo,
   onCancelReply,
 }, ref) {
-  const [text, setText] = useState(initialText);
+  // A half-written message survives leaving the conversation.
+  const draftScope = channelId && draftUserId && !onCancel ? { userId: draftUserId, channelId } : null;
+  const [text, setText] = useState(() => initialText || (draftScope ? readDraft(draftScope.userId, draftScope.channelId) : ''));
+  const [driveOpen, setDriveOpen] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [picked, setPicked] = useState(() => new Map(initialPicked.map((p) => [p.user_id, p])));
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -158,6 +166,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [text]);
+
+  // Keep the draft for this conversation while typing; editing a message is not a draft.
+  useEffect(() => {
+    if (!channelId || !draftUserId || onCancel) return;
+    const timer = window.setTimeout(() => saveDraft(draftUserId, channelId, text), 250);
+    return () => window.clearTimeout(timer);
+  }, [text, channelId, draftUserId, onCancel]);
 
   useEffect(() => {
     if (autoFocus) textareaRef.current?.focus();
@@ -389,6 +404,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setFiles([]);
     try {
       await onSubmit({ body, mentions, files: pendingFiles, uploads: queued ? uploads : [], onUploadProgress: (fileName, percent) => setUploadProgress({ fileName, percent }) });
+      if (draftScope) clearDraft(draftScope.userId, draftScope.channelId);
       setPicked(new Map());
     } catch (error) {
       setText(trimmed);
@@ -664,6 +680,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <DropdownMenuItem onSelect={() => { if (fileInputRef.current) { fileInputRef.current.accept = ''; fileInputRef.current.click(); } }}><Paperclip className="mr-2 h-4 w-4" />Upload a file</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => { if (fileInputRef.current) { fileInputRef.current.accept = 'image/*'; fileInputRef.current.click(); } }}>Upload an image</DropdownMenuItem>
                 {onCreatePoll ? <DropdownMenuItem onSelect={onCreatePoll}><BarChart3 className="mr-2 h-4 w-4" /> Create a poll</DropdownMenuItem> : null}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setDriveOpen(true)}><HardDrive className="mr-2 h-4 w-4" />Link a file from Drive</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -745,6 +763,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ) : null}
         </div>
       </div>
+
+      {driveOpen ? (
+        <AttachFromDriveDialog
+          open
+          onOpenChange={setDriveOpen}
+          onInsert={({ label, url }) => insertAtCaret(`[${label}](${url}) `)}
+        />
+      ) : null}
 
       <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
         <DialogContent className="sm:max-w-sm">

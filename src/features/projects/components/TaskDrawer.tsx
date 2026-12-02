@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
 import { Composer } from '@/features/chat/components/Composer';
@@ -121,13 +122,20 @@ function TaskDrawerBody({ task, bundle, allTasks, peopleById, canEdit, isLead, o
                 <DropdownMenuItem
                   className="text-destructive focus:text-destructive"
                   onSelect={() => {
-                    if (!window.confirm(`Delete ${ref}${task.parent_id ? '' : ' and its subtasks'}? This cannot be undone.`)) return;
-                    remove.mutate(task, {
-                      onSuccess: () => {
-                        toast.success(`${ref} deleted`);
-                        onClose();
-                      },
-                      onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not delete'),
+                    void confirmDialog({
+                      title: `Delete ${ref}?`,
+                      description: `This also removes ${task.parent_id ? 'the task' : 'its subtasks'}. It cannot be undone.`,
+                      confirmLabel: 'Delete',
+                      destructive: true,
+                    }).then((ok) => {
+                      if (!ok) return;
+                      remove.mutate(task, {
+                        onSuccess: () => {
+                          toast.success(`${ref} deleted`);
+                          onClose();
+                        },
+                        onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not delete'),
+                      });
                     });
                   }}
                 >
@@ -623,7 +631,12 @@ function Attachments({ task, attachments, canEdit, isLead }: { task: Task; attac
               onPreview={() => setPreview(index)}
               canRemove={a.uploader_id === user?.id || isLead}
               onRemove={() => {
-                if (window.confirm(`Remove ${a.file_name}?`)) remove.mutate(a);
+                void confirmDialog({
+                  title: `Remove ${a.file_name}?`,
+                  description: 'The attachment is removed from this task.',
+                  confirmLabel: 'Remove',
+                  destructive: true,
+                }).then((ok) => { if (ok) remove.mutate(a); });
               }}
             />
           ))}
@@ -723,7 +736,14 @@ function Timeline({
                 {item.comment.user_id === user?.id || isLead ? (
                   <button
                     type="button"
-                    onClick={() => window.confirm('Delete this comment?') && remove.mutate(item.comment.id)}
+                    onClick={() => {
+                      void confirmDialog({
+                        title: 'Delete this comment?',
+                        description: 'This cannot be undone.',
+                        confirmLabel: 'Delete',
+                        destructive: true,
+                      }).then((ok) => { if (ok) remove.mutate(item.comment.id); });
+                    }}
                     className="invisible ml-auto text-[11px] text-muted-foreground hover:text-destructive group-hover:visible"
                   >
                     Delete

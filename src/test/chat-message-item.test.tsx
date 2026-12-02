@@ -15,6 +15,8 @@ vi.mock('@/features/chat/components/MessageToolsDialogs', () => ({ ForwardMessag
 vi.mock('@/features/chat/api', () => ({
   chatKeys: { channels: () => ['c'] },
   useDeleteMessage: () => ({}), useEditMessage: () => ({}), useToggleReaction: () => ({ mutate: mocks.react }),
+  useSetMessageLabels: () => ({ mutate: vi.fn() }),
+  useOpenDm: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useFileLink: (path: string) => ({ data: { url: `https://files.example/${path}`, download: `https://files.example/${path}?download`, type: null }, isLoading: false, isSuccess: true, isError: false, error: null }),
 }));
 vi.mock('@/features/chat/components/Composer', () => ({ Composer: () => null }));

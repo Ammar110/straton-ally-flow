@@ -1,5 +1,5 @@
 import { forwardRef, memo, useState, type ComponentProps } from 'react';
-import { BellOff, Bookmark, Check, Clock3, Copy, CornerUpLeft, FileText, Forward, Link2, Pin, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2, UserRoundPlus, MailOpen } from 'lucide-react';
+import { BellOff, Bookmark, Check, Clock3, Copy, CornerUpLeft, FileText, Forward, Link2, Pin, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Tag, Trash2, UserRoundPlus, MailOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -9,8 +9,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCreateTask } from '@/features/projects/api';
-import { chatKeys, useDeleteMessage, useEditMessage, useFileLink, useToggleReaction } from '../api';
+import { chatKeys, useDeleteMessage, useEditMessage, useFileLink, useSetMessageLabels, useToggleReaction } from '../api';
 import { dayLabel, formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '../format';
+import { MESSAGE_LABELS, labelDefinition, labelsOf } from '../labels';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
+import { ProfileHoverCard } from './ProfileHoverCard';
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
@@ -38,6 +41,8 @@ interface MessageItemProps {
   delivery?: DeliveryState;
   /** How many people have seen it, in group chats and channels. */
   views?: number;
+  /** Channels can carry labels; direct conversations cannot. */
+  isChannel?: boolean;
 }
 
 export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
@@ -66,6 +71,7 @@ function RegularMessageItem({
   highlighted,
   delivery,
   views,
+  isChannel = false,
 }: MessageItemProps) {
   const { user, session } = useAuth();
   const [editing, setEditing] = useState(false);
@@ -82,6 +88,7 @@ function RegularMessageItem({
   const editMessage = useEditMessage();
   const deleteMessage = useDeleteMessage();
   const toggleReaction = useToggleReaction();
+  const setLabels = useSetMessageLabels();
 
   const author = message.user_id ? byId.get(message.user_id) : undefined;
   const isAssistant = message.author_kind === 'assistant';
@@ -94,6 +101,15 @@ function RegularMessageItem({
   const isPinned = actions?.pinned.has(message.id) ?? false;
   const isMuted = actions?.muted.has(rootId) ?? false;
   const reminder = actions?.reminders.get(message.id);
+  const messageLabels = labelsOf(message.metadata);
+
+  const toggleLabel = (label: string) => {
+    const next = messageLabels.includes(label) ? messageLabels.filter((item) => item !== label) : [...messageLabels, label];
+    setLabels.mutate(
+      { message, labels: next },
+      { onError: (error) => toast.error(error instanceof Error ? error.message : 'Could not update labels') },
+    );
+  };
   const forwarded = message.metadata?.forwarded_from as { author?: string } | undefined;
   const reply = message.metadata?.reply_to as { id?: string; parent_id?: string | null; author?: string; body?: string } | undefined;
 
@@ -143,7 +159,9 @@ function RegularMessageItem({
             {timeLabel(message.created_at).replace(/ [AP]M$/, '')}
           </span>
         ) : (
-          <PersonAvatar tinted person={author} assistant={isAssistant} presence={message.author_kind === 'user'} />
+          <ProfileHoverCard person={message.author_kind === 'user' ? author : undefined}>
+            <PersonAvatar tinted person={author} assistant={isAssistant} presence={message.author_kind === 'user'} />
+          </ProfileHoverCard>
         )}
       </div>
 
@@ -151,7 +169,9 @@ function RegularMessageItem({
         {!compact ? (
           <div className="flex items-baseline gap-2">
             {message.author_kind === 'user' ? <InJamMark userId={message.user_id} className="-mr-0.5 self-center" /> : null}
-            <span className="text-[14px] font-semibold leading-5">{authorName}</span>
+            <ProfileHoverCard person={message.author_kind === 'user' ? author : undefined}>
+              <span className="truncate text-[14px] font-semibold leading-5">{authorName}</span>
+            </ProfileHoverCard>
             {message.author_kind === 'user' ? <StatusEmoji userId={message.user_id} className="self-center" /> : null}
             {isAssistant ? (
               <span className="text-[12px] text-muted-foreground">AI</span>
@@ -191,6 +211,27 @@ function RegularMessageItem({
             {message.edited_at ? <span className="ml-1 text-[11px] text-muted-foreground">(edited)</span> : null}
           </div>
         )}
+
+        {!deleted && isChannel && messageLabels.length > 0 ? (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {messageLabels.map((id) => {
+              const label = labelDefinition(id);
+              if (!label) return null;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleLabel(id)}
+                  title={`Remove the ${label.label} label`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${label.className}`}
+                >
+                  {label.label}
+                  <span aria-hidden className="opacity-60">×</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
         {!deleted ? extractPreviewUrls(message.body).map((url) => <LinkPreviewCard key={url} url={url} token={session?.access_token} />) : null}
         {!deleted && typeof message.metadata?.poll_id === 'string' ? <PollCard pollId={message.metadata.poll_id} channelId={message.channel_id} readOnly={readOnly || !canReact} /> : null}
@@ -272,6 +313,11 @@ function RegularMessageItem({
             !menuOpen && !reactOpen && 'hidden group-hover:flex group-focus-within:flex sm:hidden sm:group-hover:flex sm:group-focus-within:flex',
           )}
         >
+          {canReact ? QUICK_EMOJI.slice(0, 3).map((emoji) => (
+            <ActionButton key={emoji} label={`React ${emoji}`} onClick={() => react(emoji)}>
+              <span className="text-[15px] leading-none" aria-hidden>{emoji}</span>
+            </ActionButton>
+          )) : null}
           {canReact ? (
             <Popover open={reactOpen} onOpenChange={setReactOpen}>
               <PopoverTrigger asChild>
@@ -316,6 +362,43 @@ function RegularMessageItem({
               {onOpenThread && !message.parent_id ? <DropdownMenuItem onSelect={() => onOpenThread(message)}><MessageSquareText className="mr-2 h-4 w-4" />Reply in thread</DropdownMenuItem> : null}
               {!message.parent_id ? <DropdownMenuItem onSelect={() => void markMessageUnread(message).then(() => { navigate('/home'); void queryClient.invalidateQueries({ queryKey: chatKeys.channels() }); }).catch((error) => toast.error(error instanceof Error ? error.message : 'Could not mark unread'))}><MailOpen className="mr-2 h-4 w-4" />Mark unread</DropdownMenuItem> : null}
               <DropdownMenuItem onSelect={() => void act('saved', isSaved)}><Bookmark className="mr-2 h-4 w-4" />{isSaved ? 'Remove from saved' : 'Add to saved'}</DropdownMenuItem>
+              {canReact ? (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger><SmilePlus className="mr-2 h-4 w-4" />React with</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-52">
+                    <div className="grid grid-cols-6 gap-0.5 p-1">
+                      {QUICK_EMOJI.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={() => react(emoji)}
+                          className="flex h-7 w-7 items-center justify-center rounded text-base hover:bg-muted"
+                          aria-label={`React with ${emoji}`}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ) : null}
+              {isChannel && !readOnly ? (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger><Tag className="mr-2 h-4 w-4" />Labels</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-56">
+                    {MESSAGE_LABELS.map((label) => {
+                      const active = messageLabels.includes(label.id);
+                      return (
+                        <DropdownMenuItem key={label.id} onSelect={() => toggleLabel(label.id)}>
+                          <span className={`mr-2 inline-flex h-2 w-2 rounded-full ${active ? 'bg-primary' : 'bg-border'}`} aria-hidden />
+                          {label.label}
+                          {active ? <Check className="ml-auto h-3.5 w-3.5" aria-hidden /> : null}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ) : null}
               <DropdownMenuSub><DropdownMenuSubTrigger><Clock3 className="mr-2 h-4 w-4" />{reminder ? 'Change reminder' : 'Add a reminder'}</DropdownMenuSubTrigger><DropdownMenuSubContent className="w-48">{[[20, 'In 20 minutes'], [60, 'In 1 hour'], [1440, 'Tomorrow'], [10080, 'Next week']].map(([minutes, label]) => <DropdownMenuItem key={minutes} onSelect={() => void remind(Number(minutes))}>{label}</DropdownMenuItem>)}{reminder ? <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => void remind()}>Remove reminder</DropdownMenuItem></> : null}</DropdownMenuSubContent></DropdownMenuSub>
               <DropdownMenuItem onSelect={() => void act('muted', isMuted)}><BellOff className="mr-2 h-4 w-4" />{isMuted ? 'Turn on notifications for replies' : 'Turn off notifications for replies'}</DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -336,7 +419,12 @@ function RegularMessageItem({
                   <DropdownMenuItem
                     className="text-destructive focus:text-destructive"
                     onSelect={() => {
-                      if (window.confirm('Delete this message? This cannot be undone.')) deleteMessage.mutate(message);
+                      void confirmDialog({
+                        title: 'Delete this message?',
+                        description: 'This cannot be undone. Everyone in the conversation loses it.',
+                        confirmLabel: 'Delete message',
+                        destructive: true,
+                      }).then((ok) => { if (ok) deleteMessage.mutate(message); });
                     }}
                   >
                     <Trash2 className="mr-2 h-4 w-4" /> Delete message

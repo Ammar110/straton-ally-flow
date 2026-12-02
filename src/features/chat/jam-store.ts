@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 import type { JamTarget } from './jam-api';
 
 /** The Jam this person is in. Outside the pages, so it goes on while they use the rest of Flow. */
@@ -31,7 +32,16 @@ export function startJam(target: JamTarget): boolean {
     update({ ...state, expanded: true });
     return true;
   }
-  if (state && !window.confirm(`You are in the Jam in ${state.target.title}. Leave it and open the one in ${target.title}?`)) return false;
+  if (state) {
+    void confirmDialog({
+      title: 'Switch Jams?',
+      description: `You are in the Jam in ${state.target.title}. Leave it and open the one in ${target.title}?`,
+      confirmLabel: 'Switch Jam',
+    }).then((ok) => {
+      if (ok) update({ target, expanded: true, connected: false });
+    });
+    return false;
+  }
   update({ target, expanded: true, connected: false });
   return true;
 }

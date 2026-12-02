@@ -24,6 +24,14 @@ import { Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+
+/** One confirmation in the app's own dialog, for the destructive buttons here. */
+function confirmDelete(title: string, description: string, run: () => void) {
+  void confirmDialog({ title, description, confirmLabel: "Delete", destructive: true }).then((ok) => {
+    if (ok) run();
+  });
+}
 import {
   Dialog,
   DialogContent,
@@ -812,14 +820,10 @@ function CustomizeTabsDialog({
                     type="button"
                     title="Delete tab"
                     aria-label={`Delete ${tab.title}`}
-                    onClick={() => {
-                      if (
-                        window.confirm(`Delete ${tab.title} and its contents?`)
-                      )
-                        remove.mutate(tab, {
-                          onError: (error) => toast.error(errorText(error)),
-                        });
-                    }}
+                    onClick={() =>
+                      confirmDelete(`Delete ${tab.title}?`, 'The tab and everything in it is removed for everyone in this channel.', () =>
+                        remove.mutate(tab, { onError: (error) => toast.error(errorText(error)) }),
+                      )}
                     className="rounded p-1 text-destructive hover:bg-destructive/10"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -860,12 +864,10 @@ function TabActions({ tab, tabs }: { tab: ChannelTab; tabs: ChannelTab[] }) {
           </DropdownMenuItem>
           <DropdownMenuItem
             className="text-destructive"
-            onSelect={() => {
-              if (window.confirm(`Delete ${tab.title} and its contents?`))
-                remove.mutate(tab, {
-                  onError: (error) => toast.error(errorText(error)),
-                });
-            }}
+            onSelect={() =>
+              confirmDelete(`Delete ${tab.title}?`, 'The tab and everything in it is removed for everyone in this channel.', () =>
+                remove.mutate(tab, { onError: (error) => toast.error(errorText(error)) }),
+              )}
           >
             Delete tab
           </DropdownMenuItem>
@@ -1061,12 +1063,10 @@ function FolderView({
                 <button
                   type="button"
                   aria-label={`Remove ${child.title}`}
-                  onClick={() => {
-                    if (window.confirm(`Remove ${child.title}?`))
-                      remove.mutate(child, {
-                        onError: (error) => toast.error(errorText(error)),
-                      });
-                  }}
+                  onClick={() =>
+                    confirmDelete(`Remove ${child.title}?`, 'It is taken out of this tab for everyone in the channel.', () =>
+                      remove.mutate(child, { onError: (error) => toast.error(errorText(error)) }),
+                    )}
                   className="rounded p-1 text-muted-foreground hover:text-destructive"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -1644,12 +1644,10 @@ function ListRow({
             <button
               type="button"
               aria-label={`Delete ${item.title}`}
-              onClick={() => {
-                if (window.confirm(`Delete ${item.title}?`))
-                  remove.mutate(item, {
-                    onError: (error) => toast.error(errorText(error)),
-                  });
-              }}
+              onClick={() =>
+                confirmDelete(`Delete ${item.title}?`, 'This cannot be undone.', () =>
+                  remove.mutate(item, { onError: (error) => toast.error(errorText(error)) }),
+                )}
               className="rounded p-1 text-muted-foreground hover:text-destructive"
             >
               <Trash2 className="h-4 w-4" />

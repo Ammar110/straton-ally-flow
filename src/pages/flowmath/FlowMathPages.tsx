@@ -4,6 +4,7 @@ import { endOfMonth, format, startOfMonth } from "date-fns";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -285,7 +286,8 @@ export function FlowMathAccountsPage() {
   };
 
   const remove = async (account: FlowMathAccount) => {
-    if (account.is_system || !window.confirm(`Delete account ${account.code} - ${account.name}?`)) return;
+    if (account.is_system) return;
+    if (!(await confirmDialog({ title: `Delete account ${account.code} - ${account.name}?`, description: 'Entries already posted keep their balance history.', confirmLabel: 'Delete', destructive: true }))) return;
     try {
       await deleteAccount(account.id);
       await refresh();
@@ -400,7 +402,7 @@ export function FlowMathJournalPage() {
     if (entry.source_type !== "manual" || !["draft", "posted"].includes(entry.status)) return;
     try {
       if (entry.status === "posted") {
-        if (!window.confirm(`Unpost and edit voucher ${entry.entry_no}?`)) return;
+        if (!(await confirmDialog({ title: `Unpost and edit voucher ${entry.entry_no}?`, description: 'The voucher goes back to draft so it can be changed.', confirmLabel: 'Unpost and edit' }))) return;
         await unpostManualJournalEntry(entry.id);
       }
       const entryLines = await listJournalLines(entry.id);
@@ -416,10 +418,10 @@ export function FlowMathJournalPage() {
 
   const remove = async (entry: FlowMathJournalEntry) => {
     if (entry.source_type !== "manual" || !["draft", "posted"].includes(entry.status)) return;
-    const prompt = entry.status === "posted"
+    const title = entry.status === "posted"
       ? `Unpost and delete voucher ${entry.entry_no}?`
       : `Delete voucher ${entry.entry_no}?`;
-    if (!window.confirm(prompt)) return;
+    if (!(await confirmDialog({ title, description: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true }))) return;
     try {
       if (entry.status === "posted") await unpostManualJournalEntry(entry.id);
       await deleteJournalEntry(entry.id);
@@ -542,7 +544,7 @@ function CounterpartyPage({ type }: { type: "vendor" | "customer" }) {
     setForm({ name: row.name, email: row.email || "", phone: row.phone || "", address: row.address || "", tax_number: row.tax_number || "" });
   };
   const remove = async (row: FlowMathCounterparty) => {
-    if (!window.confirm(`Delete ${row.name}?`)) return;
+    if (!(await confirmDialog({ title: `Delete ${row.name}?`, description: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true }))) return;
     try {
       await deleteCounterparty(row.id);
       await refresh();
@@ -662,7 +664,8 @@ function DocumentPage({ documentType }: { documentType: FlowMathDocumentType }) 
     }
   };
   const remove = async (doc: FlowMathDocument) => {
-    if (doc.status !== "draft" || !window.confirm(`Delete ${doc.document_no}?`)) return;
+    if (doc.status !== "draft") return;
+    if (!(await confirmDialog({ title: `Delete ${doc.document_no}?`, description: 'This draft is removed for good.', confirmLabel: 'Delete', destructive: true }))) return;
     try {
       await deleteDocument(doc.id);
       await refresh();
@@ -897,7 +900,7 @@ export function FlowMathPayrollPage() {
   };
   const deleteRun = async () => {
     if (!selectedRunId) return;
-    if (!window.confirm("Delete this payroll run? This cannot be undone.")) return;
+    if (!(await confirmDialog({ title: 'Delete this payroll run?', description: 'This cannot be undone.', confirmLabel: 'Delete run', destructive: true }))) return;
     try {
       await deletePayrollRun(selectedRunId);
       setSelectedRunId("");

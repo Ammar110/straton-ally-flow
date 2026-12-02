@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useNavigate } from 'react-router-dom';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 import {
   Briefcase,
   Calendar,
@@ -840,7 +841,13 @@ export function WorkspaceModule({ mode, initialTab = 'tasks' }: WorkspaceModuleP
 
   const handleDeleteMessage = async (message: WorkChatMessage) => {
     if (!user?.id || message.user_id !== user.id) return;
-    if (!window.confirm('Delete this message?')) return;
+    const confirmed = await confirmDialog({
+      title: 'Delete this message?',
+      description: 'This cannot be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) return;
 
     const previous = messages;
     setMessages((current) => current.filter((row) => row.id !== message.id));
