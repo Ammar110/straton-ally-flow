@@ -406,6 +406,17 @@ export async function appendMessage(client, path, raw, flags = []) {
   return { uid: result?.uid ?? null, path };
 }
 
+/** The attachments of one message, in order: to point a saved draft's files at the new copy. */
+export async function attachmentsOf(client, path, uid) {
+  const lock = await client.getMailboxLock(path);
+  try {
+    const msg = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
+    return msg ? describeParts(msg.bodyStructure).attachments.map(({ part, filename, type, size }) => ({ part, filename, type, size })) : [];
+  } finally {
+    lock.release();
+  }
+}
+
 /** Removes one message for good (an old copy of a draft). */
 export async function expungeMessage(client, path, uid) {
   const lock = await client.getMailboxLock(path);

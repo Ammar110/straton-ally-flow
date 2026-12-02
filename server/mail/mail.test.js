@@ -518,12 +518,25 @@ describe('mail end to end (GreenMail)', { skip: !greenmail && 'set MAIL_TEST_SER
   });
 
   it('saves and replaces a draft', async () => {
-    const first = await api.call(`/accounts/${accountId}/drafts`, { method: 'POST', json: { to: '', subject: `Draft ${stamp}`, text: 'one' } });
+    const first = await api.call(`/accounts/${accountId}/drafts`, { method: 'POST', json: {
+      to: '', subject: `Draft ${stamp}`, text: 'one',
+      attachments: [{ name: 'plan.txt', type: 'text/plain', data: Buffer.from('the plan').toString('base64') }],
+    } });
     assert.equal(first.status, 200, first.text);
-    const second = await api.call(`/accounts/${accountId}/drafts`, { method: 'POST', json: { to: 'bob@flow.test', subject: `Draft ${stamp}`, text: 'two', draft: first.body.draft } });
+    assert.equal(first.body.attachments[0].filename, 'plan.txt');
+    // The second save points at the file in the first copy instead of uploading it again.
+    const second = await api.call(`/accounts/${accountId}/drafts`, { method: 'POST', json: {
+      to: 'bob@flow.test', subject: `Draft ${stamp}`, text: 'two', draft: first.body.draft,
+      attachments: [{ ref: { folder: first.body.draft.folder, uid: first.body.draft.uid, part: first.body.attachments[0].part } }],
+    } });
+    assert.equal(second.status, 200, second.text);
     const drafts = await api.call(`/accounts/${accountId}/messages?folder=${encodeURIComponent(second.body.draft.folder)}&q=${encodeURIComponent(`Draft ${stamp}`)}`);
     assert.equal(drafts.body.messages.length, 1);
     assert.equal(drafts.body.messages[0].draft, true);
+    const saved = await api.call(`/accounts/${accountId}/message?folder=${encodeURIComponent(second.body.draft.folder)}&uid=${second.body.draft.uid}`);
+    assert.equal(saved.body.message.text.trim(), 'two');
+    const file = await api.call(`/accounts/${accountId}/attachment?folder=${encodeURIComponent(second.body.draft.folder)}&uid=${second.body.draft.uid}&part=${second.body.attachments[0].part}`);
+    assert.equal(file.text, 'the plan');
   });
 
   it('stars, archives, moves, deletes and empties', async () => {

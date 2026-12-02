@@ -463,10 +463,14 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
     const saved = await withImap(account, async (client) => {
       const folder = await box.roleFolder(client, 'drafts');
       const appended = await box.appendMessage(client, folder, built.copy, ['\\Draft', '\\Seen']);
-      if (replacing) await box.expungeMessage(client, replacing.folder, replacing.uid).catch(() => {});
-      return appended;
+      if (replacing && !(replacing.folder === appended.path && replacing.uid === appended.uid)) {
+        await box.expungeMessage(client, replacing.folder, replacing.uid).catch(() => {});
+      }
+      // The saved copy now holds the files; the composer points at them instead of sending them again.
+      const attachments = appended.uid ? await box.attachmentsOf(client, folder, appended.uid) : [];
+      return { ...appended, attachments };
     });
-    res.json({ draft: { folder: saved.path, uid: saved.uid } });
+    res.json({ draft: { folder: saved.path, uid: saved.uid }, attachments: saved.attachments });
   }));
 
   // Errors: a sentence for the person, never a stack or a server's raw reply.
