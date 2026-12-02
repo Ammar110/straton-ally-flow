@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
-import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pencil, Pin, Search, Star, Target, UserPlus, UserX, Users } from 'lucide-react';
+import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pencil, Pin, Search, Star, Target, Trash2, UserPlus, UserX, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -28,7 +28,10 @@ import type { ChannelSummary, ChatMessage } from './types';
 import { useChatRealtime } from './useChatRealtime';
 import { useChatActivities, useChatSocket, useTypingRoom } from './useChatSocket';
 import { Composer, type ComposerHandle } from './components/Composer';
-import { AddMembersDialog, ChatDialogsHost, RenameChannelDialog, openChatDialog } from './components/dialogs';
+import { AddMembersDialog, ChatDialogsHost, DeleteChannelDialog, RenameChannelDialog, openChatDialog } from './components/dialogs';
+import { ActivityIcon } from './components/ActivityIcon';
+import { useSendWhenUploaded } from './components/OutgoingMessages';
+import { onChannelRemoved } from './useChatSocket';
 import { FileDropOverlay, useFileDropZone } from './components/FileDropOverlay';
 import { MessageList } from './components/MessageList';
 import { PersonAvatar } from './components/PersonAvatar';
@@ -36,6 +39,7 @@ import { ThreadPane } from './components/ThreadPane';
 import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
 import { PinnedMessagesDialog } from './components/MessageToolsDialogs';
+import { CreatePollDialog } from './components/CreatePollDialog';
 import { invitedRoom } from './jam-invite';
 import { InJamMark, PRESENCE_LABEL, PresenceDot, StatusEmoji, statusTitle, untilLabel, usePresence, useStatus } from './presence';
 import { useJamStatus } from './jam-api';
@@ -106,6 +110,10 @@ function useEnsureDefaultChannels(channels: ChannelSummary[] | undefined) {
 function ChannelView({ channelId }: { channelId: string }) {
   const { user } = useAuth();
   const socket = useChatSocket();
+  const socketRef = useRef(socket);
+  socketRef.current = socket;
+  const sendWhenUploaded = useSendWhenUploaded();
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const activities = useChatActivities();
   const navigate = useNavigate();
   const location = useLocation();
@@ -136,6 +144,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const { mutate: setChatHidden } = useSetChatHidden();
   const [addOpen, setAddOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('messages');
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
@@ -144,7 +153,9 @@ function ChannelView({ channelId }: { channelId: string }) {
   const isMember = Boolean(summary);
   const isDm = meta?.kind === 'dm';
   const dmOthers = (summary?.dm_user_ids ?? memberIds).filter((id) => id !== user?.id);
-  const dmMembersReady = !isDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
+  // The conversation with yourself: nobody else in it.
+  const selfDm = isDm && isMember && (summary?.dm_user_ids ?? []).length === 0;
+  const dmMembersReady = !isDm || selfDm || (!directoryLoading && !directoryError && dmOthers.length > 0);
   const inactiveDm = isDm && dmMembersReady && isReadOnlyDm({ kind: 'dm', dm_user_ids: dmOthers }, byId, user?.id);
   const oneToOne = isDm && dmOthers.length === 1;
   const jamStatus = useJamStatus(channelId, isMember);
@@ -184,6 +195,12 @@ function ChannelView({ channelId }: { channelId: string }) {
       .filter((item): item is { activity: (typeof activities)[number]; channel: ChannelSummary } =>
         Boolean(item.channel) && !item.channel!.hidden && (user?.accessRole === 'admin' || !isReadOnlyDm(item.channel!, byId, user?.id)));
   }, [activities, channels, channelId, byId, user?.id, user?.accessRole]);
+
+  useEffect(() => onChannelRemoved((removed) => {
+    if (removed !== channelId) return;
+    toast('This channel was deleted by an admin');
+    navigate('/chat', { replace: true });
+  }), [channelId, navigate]);
 
   // Capture where the user left off once, so the "New" divider doesn't jump while reading.
   const [lastReadAt, setLastReadAt] = useState<string | null | undefined>(undefined);
@@ -254,7 +271,9 @@ function ChannelView({ channelId }: { channelId: string }) {
 
   const title = channelLabel({ kind: meta.kind as 'public' | 'private' | 'dm', name: meta.name, dm_user_ids: summary?.dm_user_ids ?? memberIds }, byId, user?.id);
   const prefix = isDm ? '' : '#';
-  const intro = isDm
+  const intro = selfDm
+    ? 'This is your space. Draft messages, list your to-dos, or keep links and files handy. Nobody else can see it.'
+    : isDm
     ? `This is the beginning of your conversation with ${title}.`
     : meta.topic
       ? `This is the start of #${meta.name}. ${meta.topic}`
@@ -268,8 +287,8 @@ function ChannelView({ channelId }: { channelId: string }) {
         {/* channel header */}
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
           {isDm ? (
-            dmOthers.length === 1 ? (
-              <PersonAvatar tinted person={byId.get(dmOthers[0])} className="h-6 w-6 rounded" presence />
+            selfDm || dmOthers.length === 1 ? (
+              <PersonAvatar tinted person={byId.get(selfDm ? user?.id ?? '' : dmOthers[0])} className="h-6 w-6 rounded" presence={!selfDm} />
             ) : (
               <Users className="h-4 w-4 text-muted-foreground" aria-hidden />
             )
@@ -292,7 +311,7 @@ function ChannelView({ channelId }: { channelId: string }) {
 
           <div className="ml-auto flex items-center gap-0.5">
             {isMember ? <HeaderButton label="Pinned messages" className="hidden sm:flex" onClick={() => setPinsOpen(true)}><Pin className="h-4 w-4" /></HeaderButton> : null}
-            {isMember && dmMembersReady && !inactiveDm ? (
+            {isMember && dmMembersReady && !inactiveDm && !selfDm ? (
               <button type="button" onClick={() => startJam({ channelId, title, expectedRoomSid: jamStatus.data?.roomSid ?? undefined, announceOnConnect: !jamStatus.data?.active })} className={cn('mr-1 inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium transition-colors', inThisJam || jamStatus.data?.active ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground')} aria-label={inThisJam ? 'Open the Jam you are in' : jamStatus.data?.active ? `Join Jam, ${jamStatus.data.participants} people inside` : 'Start Jam'}>
                 <Headphones className="h-4 w-4" />
                 <span className="hidden sm:inline">{inThisJam ? 'In Jam' : jamStatus.data?.active ? 'Join Jam' : 'Jam'}</span>
@@ -397,6 +416,11 @@ function ChannelView({ channelId }: { channelId: string }) {
                     <Pencil className="mr-2 h-4 w-4" /> Rename channel
                   </DropdownMenuItem>
                 ) : null}
+                {!isDm && user?.accessRole === 'admin' && !meta.is_default ? (
+                  <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteOpen(true)}>
+                    <Trash2 className="mr-2 h-4 w-4" /> Delete channel
+                  </DropdownMenuItem>
+                ) : null}
                 {isMember && !isDm && !meta.is_default ? (
                   <>
                     <DropdownMenuSeparator />
@@ -423,9 +447,8 @@ function ChannelView({ channelId }: { channelId: string }) {
           <div className="flex gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5" aria-label="Activity in other chats">
             {otherActivity.map(({ activity, channel }) => (
               <Link key={channel.id} to={`/chat/${channel.id}`} className="inline-flex max-w-[280px] shrink-0 items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse" />
                 <span className="max-w-28 truncate font-medium text-foreground">{channelLabel(channel, byId, user?.id)}</span>
-                <span className="truncate">{activity.parentId ? 'Thread · ' : ''}{activityLabel(activity, byId)}{activity.kind === 'typing' ? '…' : ''}</span>
+                <ActivityIcon kind={activity.kind} label={`${activity.parentId ? 'In a thread: ' : ''}${activityLabel(activity, byId)}`} />
               </Link>
             ))}
           </div>
@@ -460,7 +483,13 @@ function ChannelView({ channelId }: { channelId: string }) {
               placeholder={`Message ${prefix}${title}`}
               onTypingChange={typing.notifyTyping}
               onRecordingChange={typing.notifyRecording}
-              onSubmit={async ({ body, mentions, files, onUploadProgress }) => {
+              placeholderHint={selfDm ? 'Jot something down' : undefined}
+              onCreatePoll={() => setPollOpen(true)}
+              onSubmit={async ({ body, mentions, files, uploads, onUploadProgress }) => {
+                if (uploads.length > 0 && user) {
+                  sendWhenUploaded(() => socketRef.current, { channelId, parentId: null, userId: user.id, body, mentions, uploads });
+                  return;
+                }
                 const message = await send.mutateAsync({ channelId, body, mentions, files, onUploadProgress });
                 if (socket?.connected) socket.emit('chat:message:sent', { channelId, parentId: null, messageId: message.id });
               }}
@@ -513,9 +542,22 @@ function ChannelView({ channelId }: { channelId: string }) {
         />
       ) : null}
 
+      {!isDm && user?.accessRole === 'admin' && meta.name ? (
+        <DeleteChannelDialog
+          channelId={channelId}
+          name={meta.name}
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          onDeleted={() => {
+            socket?.emit('chat:channel:removed', { channelId });
+            navigate('/chat');
+          }}
+        />
+      ) : null}
       {isOwner && !isDm ? (
         <AddMembersDialog channelId={channelId} existing={memberIds} open={addOpen} onOpenChange={setAddOpen} />
       ) : null}
+      {pollOpen ? <CreatePollDialog channelId={channelId} onClose={() => setPollOpen(false)} /> : null}
       {!isDm && user?.accessRole === 'admin' && meta.name ? (
         <RenameChannelDialog
           channelId={channelId}

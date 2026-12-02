@@ -52,14 +52,15 @@ export function splitComposerMentions(text: string, people: Map<string, Director
 export function channelLabel(channel: Pick<ChannelSummary, 'kind' | 'name' | 'dm_user_ids'>, byId: Map<string, DirectoryPerson>, meId?: string) {
   if (channel.kind !== 'dm') return channel.name ?? 'channel';
   const others = (channel.dm_user_ids ?? []).filter((id) => id !== meId);
-  if (others.length === 0) return 'Just you';
+  if (others.length === 0) return `${(meId && byId.get(meId)?.full_name) || 'You'} (you)`;
   return others.map((id) => byId.get(id)?.full_name ?? 'Unknown').join(', ');
 }
 
 export function isReadOnlyDm(channel: Pick<ChannelSummary, 'kind' | 'dm_user_ids'>, byId: Map<string, DirectoryPerson>, meId?: string) {
   if (channel.kind !== 'dm') return false;
   const others = (channel.dm_user_ids ?? []).filter((id) => id !== meId);
-  return others.length === 0 || others.some((id) => byId.get(id)?.status !== 'active');
+  // Nobody else: the conversation with yourself.
+  return others.some((id) => byId.get(id)?.status !== 'active');
 }
 
 export function dayLabel(iso: string) {

@@ -25,6 +25,8 @@ export interface DirectoryPerson {
   designation: string | null;
   email: string;
   status: 'active' | 'inactive' | 'locked';
+  department_id?: string | null;
+  department?: string | null;
 }
 
 export interface Reaction {

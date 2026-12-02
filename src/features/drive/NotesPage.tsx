@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
-import { Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { MessageCircle, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -10,7 +10,9 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useDirectory } from '@/features/chat/api';
-import { useDrive, useNoteMutations, useNotes } from './api';
+import { useAuth } from '@/hooks/useAuth';
+import { useDrive, useNoteCommentMutations, useNoteComments, useNoteMutations, useNotes } from './api';
+import { useNotesRealtime } from './useNotesRealtime';
 import { EmptyState, RowSkeleton } from './components/bits';
 import { EditLockBanner, LockedDrive } from './components/DriveLock';
 import { ConfirmDialog, errorText } from './components/dialogs';
@@ -25,6 +27,36 @@ const CARD: Record<NoteColor, string> = {
   violet: 'border-violet-500/30 bg-violet-500/10',
 };
 const DOT: Record<NoteColor, string> = { yellow: 'bg-amber-400', blue: 'bg-blue-500', green: 'bg-green-500', pink: 'bg-rose-500', violet: 'bg-violet-500' };
+
+function NoteComments({ driveId, note, onClose }: { driveId: string; note: DriveNote; onClose: () => void }) {
+  const { user } = useAuth();
+  const { byId } = useDirectory();
+  const { data: comments = [], isLoading } = useNoteComments(note.id);
+  const { save, remove } = useNoteCommentMutations(driveId, note.id);
+  const [body, setBody] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!body.trim() || save.isPending) return;
+    try {
+      await save.mutateAsync({ id: editingId ?? undefined, body: body.trim() });
+      setBody(''); setEditingId(null);
+    } catch (error) { toast.error(errorText(error)); }
+  };
+  return <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <DialogContent className="flex max-h-[min(80vh,760px)] flex-col sm:max-w-[540px]">
+      <DialogHeader><DialogTitle className="break-words">{note.title}</DialogTitle><DialogDescription>Comments are visible to everyone with access to this drive.</DialogDescription></DialogHeader>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-2">
+        {isLoading ? <p className="text-sm text-muted-foreground">Loading comments…</p> : comments.length === 0 ? <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">No comments yet. Start the conversation.</p> : comments.map((comment) => <div key={comment.id} className="rounded-lg border bg-muted/20 p-3">
+          <div className="flex items-center justify-between gap-2"><p className="text-xs font-semibold">{byId.get(comment.author_id)?.full_name ?? 'Former member'} <span className="font-normal text-muted-foreground">· {format(parseISO(comment.created_at), 'd MMM, h:mm a')}</span></p>
+          {comment.author_id === user?.id ? <div className="flex gap-1"><button type="button" aria-label="Edit comment" onClick={() => { setEditingId(comment.id); setBody(comment.body); }} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Pencil className="h-3.5 w-3.5" /></button><button type="button" aria-label="Delete comment" onClick={() => remove.mutate(comment.id, { onError: (error) => toast.error(errorText(error)) })} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button></div> : null}</div>
+          <p className="mt-1 whitespace-pre-wrap break-words text-sm">{comment.body}</p>
+        </div>)}
+      </div>
+      <form onSubmit={(event) => void submit(event)} className="space-y-2 border-t pt-3"><Label htmlFor="note-comment">{editingId ? 'Edit your comment' : 'Add a comment'}</Label><Textarea id="note-comment" value={body} onChange={(event) => setBody(event.target.value)} rows={3} maxLength={2000} placeholder="Share your thoughts…" /><div className="flex justify-end gap-2">{editingId ? <Button type="button" variant="ghost" size="sm" onClick={() => { setEditingId(null); setBody(''); }}>Cancel edit</Button> : null}<Button type="submit" size="sm" disabled={!body.trim() || save.isPending}>{editingId ? 'Save comment' : 'Post comment'}</Button></div></form>
+    </DialogContent>
+  </Dialog>;
+}
 
 function NoteDialog({ driveId, note, onClose }: { driveId: string; note: DriveNote | null; onClose: () => void }) {
   const { save } = useNoteMutations(driveId);
@@ -84,10 +116,13 @@ export default function DriveNotesPage() {
   // Locked notes read as none at all: don't keep that answer.
   const { data: notes = [], isLoading, isError, refetch } = useNotes(driveId, Boolean(drive?.my_role));
   const { remove } = useNoteMutations(driveId);
+  const { user } = useAuth();
   const { byId } = useDirectory();
   const [editing, setEditing] = useState<DriveNote | 'new' | null>(null);
   const [deleting, setDeleting] = useState<DriveNote | null>(null);
+  const [commenting, setCommenting] = useState<DriveNote | null>(null);
   const canEdit = roleCanEdit(drive?.my_role);
+  useNotesRealtime(driveId, Boolean(drive?.my_role));
 
   if (driveLoading || isLoading) return <div className="page"><RowSkeleton /></div>;
   if (!drive) return <div className="page"><EmptyState icon={StickyNote} title="This drive isn't available">You may not have access, or it no longer exists.</EmptyState></div>;
@@ -117,7 +152,7 @@ export default function DriveNotesPage() {
             <li key={n.id} className={cn('flex flex-col rounded-lg border p-4', CARD[n.color])}>
               <div className="flex items-start gap-1">
                 <h3 className="min-w-0 flex-1 break-words text-[14px] font-semibold">{n.title}</h3>
-                {canEdit ? (
+                {canEdit && n.created_by === user?.id ? (
                   <>
                     <button type="button" aria-label={`Edit ${n.title}`} onClick={() => setEditing(n)} className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10">
                       <Pencil className="h-3.5 w-3.5" />
@@ -132,11 +167,13 @@ export default function DriveNotesPage() {
               <p className="mt-3 text-[11px] text-muted-foreground">
                 {byId.get(n.created_by ?? '')?.full_name ?? n.created_by_name ?? 'Former member'} · {format(parseISO(n.updated_at), 'd MMM yyyy')}
               </p>
+              <button type="button" onClick={() => setCommenting(n)} className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-foreground/10 hover:text-foreground"><MessageCircle className="h-3.5 w-3.5" /> Comments</button>
             </li>
           ))}
         </ul>
       )}
       {editing ? <NoteDialog driveId={driveId} note={editing === 'new' ? null : editing} onClose={() => setEditing(null)} /> : null}
+      {commenting ? <NoteComments driveId={driveId} note={commenting} onClose={() => setCommenting(null)} /> : null}
       {deleting ? (
         <ConfirmDialog title={`Delete ${deleting.title}?`} action="Delete note" onClose={() => setDeleting(null)} onConfirm={() => remove.mutateAsync(deleting.id)}>
           Notes don't go to the trash. This can't be undone.

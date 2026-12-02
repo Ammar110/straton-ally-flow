@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { useChatSocket } from '@/features/chat/useChatSocket';
 import { driveFetch } from './server';
 import type {
   DefaultRole,
@@ -9,6 +10,8 @@ import type {
   DriveFolder,
   DriveMember,
   DriveNote,
+  DriveNoteComment,
+  DriveActivity,
   DriveRole,
   DriveSearchHit,
   DriveShare,
@@ -34,6 +37,8 @@ export const driveKeys = {
   trash: (driveId: string) => ['drive', 'contents', driveId, 'trash'] as const,
   members: (driveId: string) => ['drive', 'members', driveId] as const,
   notes: (driveId: string) => ['drive', 'notes', driveId] as const,
+  noteComments: (noteId: string) => ['drive', 'note-comments', noteId] as const,
+  activity: (driveId: string, page: number) => ['drive', 'activity', driveId, page] as const,
   shares: (fileId: string) => ['drive', 'shares', fileId] as const,
   search: (q: string) => ['drive', 'search', q] as const,
 };
@@ -92,7 +97,7 @@ export function useDriveStatus() {
 /** What can be read changes with a lock, so nothing read before may stay on screen. */
 async function accessChanged(queryClient: QueryClient, driveId: string) {
   await queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
-  for (const queryKey of [driveKeys.contents(driveId), driveKeys.notes(driveId), driveKeys.members(driveId), ['drive', 'shares'], ['drive', 'search']]) {
+  for (const queryKey of [driveKeys.contents(driveId), driveKeys.notes(driveId), driveKeys.members(driveId), ['drive', 'note-comments'], ['drive', 'activity', driveId], ['drive', 'shares'], ['drive', 'search']]) {
     void queryClient.resetQueries({ queryKey });
   }
 }
@@ -399,22 +404,70 @@ export function useDriveMutations(driveId: string) {
 export function useNoteMutations(driveId: string) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const onSettled = () => void queryClient.invalidateQueries({ queryKey: driveKeys.notes(driveId) });
+  const socket = useChatSocket();
+  const onSuccess = () => {
+    void queryClient.invalidateQueries({ queryKey: driveKeys.notes(driveId) });
+    socket?.emit('drive:notes:changed', { driveId });
+  };
   return {
     save: useMutation({
       mutationFn: async (v: { id?: string; title: string; body: string; color: NoteColor }) => {
         const values = { title: v.title, body: v.body, color: v.color };
         unwrap(
           v.id
-            ? await db.from('drive_notes').update(values).eq('id', v.id)
-            : await db.from('drive_notes').insert({ ...values, drive_id: driveId, created_by: user!.id }),
+            ? await db.from('drive_notes').update(values).eq('id', v.id).eq('created_by', user!.id).select('id').single()
+            : await db.from('drive_notes').insert({ ...values, drive_id: driveId, created_by: user!.id }).select('id').single(),
         );
       },
-      onSettled,
+      onSuccess,
     }),
     remove: useMutation({
-      mutationFn: async (id: string) => unwrap(await db.from('drive_notes').delete().eq('id', id)),
-      onSettled,
+      mutationFn: async (id: string) => unwrap(await db.from('drive_notes').delete().eq('id', id).eq('created_by', user!.id).select('id').single()),
+      onSuccess,
     }),
   };
+}
+
+export function useNoteComments(noteId: string | null) {
+  return useQuery({
+    queryKey: driveKeys.noteComments(noteId ?? ''),
+    enabled: Boolean(noteId),
+    queryFn: async () => unwrap<DriveNoteComment[]>(await db.from('drive_note_comments')
+      .select('id, note_id, drive_id, author_id, body, created_at, updated_at')
+      .eq('note_id', noteId).order('created_at', { ascending: true }).limit(500)) ?? [],
+  });
+}
+
+export function useNoteCommentMutations(driveId: string, noteId: string) {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const socket = useChatSocket();
+  const onSuccess = () => {
+    void queryClient.invalidateQueries({ queryKey: driveKeys.noteComments(noteId) });
+    socket?.emit('drive:notes:changed', { driveId });
+  };
+  return {
+    save: useMutation({
+      mutationFn: async ({ id, body }: { id?: string; body: string }) => unwrap(await (id
+        ? db.from('drive_note_comments').update({ body }).eq('id', id).eq('author_id', user!.id).select('id').single()
+        : db.from('drive_note_comments').insert({ drive_id: driveId, note_id: noteId, author_id: user!.id, body }).select('id').single())),
+      onSuccess,
+    }),
+    remove: useMutation({
+      mutationFn: async (id: string) => unwrap(await db.from('drive_note_comments').delete().eq('id', id).eq('author_id', user!.id).select('id').single()),
+      onSuccess,
+    }),
+  };
+}
+
+export function useDriveActivity(driveId: string, page: number, enabled: boolean) {
+  return useQuery({
+    queryKey: driveKeys.activity(driveId, page),
+    enabled,
+    refetchInterval: 30_000,
+    queryFn: async () => unwrap<DriveActivity[]>(await db.from('drive_activity')
+      .select('id, drive_id, actor_id, kind, item_id, item_name, created_at')
+      .eq('drive_id', driveId).order('created_at', { ascending: false }).order('id', { ascending: false })
+      .range(page * 30, page * 30 + 29)) ?? [],
+  });
 }

@@ -98,7 +98,7 @@ Make the key once with `node -e "console.log(require('crypto').randomBytes(32).t
 ### Deploy order
 
 1. Set `MAIL_ENCRYPTION_KEY` (and `SUPABASE_SERVICE_ROLE_KEY` if it isn't set yet) on the Node host.
-2. Apply `supabase/migrations/20261203000003_mail_accounts.sql`.
+2. Apply `supabase/migrations/20261204000004_mail_accounts.sql`.
 3. Deploy the Node server (`npm ci` installs `imapflow` and `nodemailer`).
 4. Deploy the frontend.
 

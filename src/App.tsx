@@ -47,6 +47,7 @@ const DrivePage = lazy(() => import("./features/drive/DrivePage"));
 const DriveSetupPage = lazy(() => import("./features/drive/SetupPage"));
 const DriveTrashPage = lazy(() => import("./features/drive/TrashPage"));
 const DriveNotesPage = lazy(() => import("./features/drive/NotesPage"));
+const DriveActivityPage = lazy(() => import("./features/drive/ActivityPage"));
 
 // Admin / manager
 const HomePage = lazy(() => import("./features/home/HomePage"));
@@ -58,6 +59,7 @@ const Salaries = lazy(() => import("./pages/admin/Salaries"));
 const Leave = lazy(() => import("./pages/admin/Leave"));
 const Permissions = lazy(() => import("./pages/admin/Permissions"));
 const Settings = lazy(() => import("./pages/admin/Settings"));
+const AdminProfilePage = lazy(() => import("./pages/admin/Profile"));
 const Recruitment = lazy(() => import("./pages/admin/Recruitment"));
 const WorkManagement = lazy(() => import("./pages/admin/WorkManagement"));
 const Logs = lazy(() => import("./pages/admin/Logs"));
@@ -168,6 +170,7 @@ const App = () => (
                   <Route path="/drive/:driveId/folder/:folderId" element={<ProtectedRoute require="drive.use"><DrivePage /></ProtectedRoute>} />
                   <Route path="/drive/:driveId/trash" element={<ProtectedRoute require="drive.use"><DriveTrashPage /></ProtectedRoute>} />
                   <Route path="/drive/:driveId/notes" element={<ProtectedRoute require="drive.use"><DriveNotesPage /></ProtectedRoute>} />
+                  <Route path="/drive/:driveId/activity" element={<ProtectedRoute require="drive.use"><DriveActivityPage /></ProtectedRoute>} />
 
                   <Route element={<LegacyPageFrame />}>
                     {/* Admins and managers */}
@@ -183,6 +186,7 @@ const App = () => (
                       <Route path="leave" element={<Leave />} />
                       <Route path="permissions" element={<ProtectedRoute require="permissions.manage"><Permissions /></ProtectedRoute>} />
                       <Route path="settings" element={<ProtectedRoute require="settings.manage"><Settings /></ProtectedRoute>} />
+                      <Route path="profile" element={<AdminProfilePage />} />
                       <Route path="recruitment" element={<ProtectedRoute require="people.view"><Recruitment /></ProtectedRoute>} />
                       <Route path="work" element={<WorkManagement />} />
                       <Route path="logs" element={<ProtectedRoute require="logs.view"><Logs /></ProtectedRoute>} />

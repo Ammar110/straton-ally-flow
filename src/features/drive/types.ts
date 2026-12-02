@@ -79,6 +79,26 @@ export interface DriveNote {
   updated_at: string;
 }
 
+export interface DriveNoteComment {
+  id: string;
+  note_id: string;
+  drive_id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DriveActivity {
+  id: number;
+  drive_id: string;
+  actor_id: string | null;
+  kind: string;
+  item_id: string | null;
+  item_name: string | null;
+  created_at: string;
+}
+
 export interface DriveSearchHit {
   kind: ItemKind;
   id: string;

@@ -90,6 +90,14 @@ function watchJam(socket: Socket) {
   };
 }
 
+const REMOVED = 'flow:channel-removed';
+/** An admin deleted a channel. */
+export function onChannelRemoved(handler: (channelId: string) => void) {
+  const listener = (event: Event) => handler((event as CustomEvent<string>).detail);
+  window.addEventListener(REMOVED, listener);
+  return () => window.removeEventListener(REMOVED, listener);
+}
+
 /** Shared connection and activity feed for the chat sidebar and open conversation. */
 export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -149,6 +157,14 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       const stops = [watchActivity(connection), watchJam(connection)];
       stopWatching = () => stops.forEach((stop) => stop());
       connection.on('chat:message', onMessage);
+      connection.on('chat:channel:removed', async (event: { channelId?: unknown }) => {
+        const channelId = event?.channelId;
+        if (typeof channelId !== 'string') return;
+        // Believed only when the list, read again, no longer has it.
+        await queryClient.refetchQueries({ queryKey: chatKeys.channels() }).catch(() => {});
+        const list = queryClient.getQueryData<{ id: string }[]>(chatKeys.channels());
+        if (list && !list.some((channel) => channel.id === channelId)) window.dispatchEvent(new CustomEvent(REMOVED, { detail: channelId }));
+      });
       connection.on('chat:activity', onActivity);
       connection.on('chat:typing', onLegacyTyping);
       connection.on('disconnect', onDisconnect);
@@ -172,11 +188,11 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
     if (!token) presenceStore.clear();
   }, [token]);
 
-  const socket = (chatOpen || inJam) && connectionState && connectionState.token === token ? connectionState.socket : null;
+  const socket = connectionState && connectionState.token === token ? connectionState.socket : null;
   const channelIds = (channels ?? []).map((channel) => channel.id).sort().join(',');
 
   useEffect(() => {
-    if (!socket || !channelIds) return;
+    if (!socket || !channelIds || (!chatOpen && !inJam)) return;
     const ids = channelIds.split(',');
     const join = () => ids.forEach((channelId) => socket.emit('chat:join', { channelId, parentId: null }));
     socket.on('connect', join);
@@ -185,7 +201,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       socket.off('connect', join);
       ids.forEach((channelId) => socket.emit('chat:leave', { channelId, parentId: null }));
     };
-  }, [socket, channelIds]);
+  }, [socket, channelIds, chatOpen, inJam]);
 
   useEffect(() => {
     const timer = setInterval(() => setActivityMap((current) => {

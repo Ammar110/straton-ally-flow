@@ -19,6 +19,7 @@ import { extractPreviewUrls } from '../link-preview';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { DeliveryTicks, ViewCount } from './MessageReceipts';
 import { ChatFilePreview } from './ChatFilePreview';
+import { PollCard } from './PollCard';
 import { ForwardMessageDialog, PinnedMessagesDialog } from './MessageToolsDialogs';
 import type { DeliveryState } from '../receipts';
 import { markMessageUnread, useMessageActions, useSetMessageReminder, useToggleMessageAction } from '../message-tools';
@@ -180,7 +181,7 @@ function RegularMessageItem({
           </div>
         ) : deleted ? (
           <p className="text-[14px] italic leading-relaxed text-muted-foreground">This message was deleted.</p>
-        ) : (
+        ) : typeof message.metadata?.poll_id === 'string' ? null : (
           <div className="break-words text-[14px] leading-relaxed text-foreground/90">
             <RichText body={message.body} byId={byId} meId={user?.id} />
             {message.edited_at ? <span className="ml-1 text-[11px] text-muted-foreground">(edited)</span> : null}
@@ -188,6 +189,7 @@ function RegularMessageItem({
         )}
 
         {!deleted ? extractPreviewUrls(message.body).map((url) => <LinkPreviewCard key={url} url={url} token={session?.access_token} />) : null}
+        {!deleted && typeof message.metadata?.poll_id === 'string' ? <PollCard pollId={message.metadata.poll_id} channelId={message.channel_id} readOnly={readOnly || !canReact} /> : null}
 
         {isAssistant && !deleted ? <ProposedTasks message={message} canCreate={message.metadata?.requested_by === user?.id} /> : null}
 

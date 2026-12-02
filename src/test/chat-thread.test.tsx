@@ -26,6 +26,7 @@ vi.mock('@/features/chat/components/MessageItem', () => ({
 vi.mock('@/features/chat/components/MessageList', () => ({ shouldGroup: () => false }));
 vi.mock('@/features/chat/components/Composer', () => ({ Composer: () => null }));
 vi.mock('@/features/chat/components/TypingIndicator', () => ({ TypingIndicator: () => null }));
+vi.mock('@/features/chat/components/OutgoingMessages', () => ({ OutgoingMessages: () => null, useSendWhenUploaded: () => vi.fn() }));
 
 describe('thread pane', () => {
   it('shows the selected message while replies are loading', () => {

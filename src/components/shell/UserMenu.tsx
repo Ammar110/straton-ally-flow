@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, Settings } from 'lucide-react';
+import { LogOut, Settings, UserRound } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -69,6 +69,7 @@ export function UserMenu({ side = 'right' }: { side?: 'right' | 'bottom' }) {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <StatusMenuItems onEdit={() => setEditing(true)} />
+        {user.accessRole === 'admin' ? <DropdownMenuItem asChild><Link to="/admin/profile" className="cursor-pointer"><UserRound className="mr-2 h-4 w-4" />Profile</Link></DropdownMenuItem> : null}
         <DropdownMenuItem asChild>
           <Link to={getSettingsHref(user)} className="cursor-pointer">
             <Settings className="mr-2 h-4 w-4" />

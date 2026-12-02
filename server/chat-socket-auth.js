@@ -34,6 +34,11 @@ export function createChatSocketAccess(supabaseUrl, publishableKey) {
       return { canRead: true, canPost: !postError && Boolean(canPost) };
     },
 
+    async authorizeDrive(actor, driveId) {
+      const { data, error } = await actor.db.rpc('can_view_drive', { _drive_id: driveId });
+      return !error && Boolean(data);
+    },
+
     async verifyMessage(actor, channelId, parentId, messageId) {
       let query = actor.db.from('messages').select('id')
         .eq('id', messageId).eq('channel_id', channelId).eq('user_id', actor.userId);

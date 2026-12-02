@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { AtSign, Bold, ChevronDown, Code2, Italic, Link2, List, ListOrdered, Mic, Paperclip, Pilcrow, Plus, SendHorizontal, Smile, SquareCode, SquareSlash, Strikethrough, TextQuote, Underline, Video, X } from 'lucide-react';
+import { AlertCircle, AtSign, BarChart3, Bold, Check, ChevronDown, Code2, Italic, Link2, List, ListOrdered, Mic, Paperclip, Pilcrow, Plus, RotateCw, SendHorizontal, Smile, SquareCode, SquareSlash, Strikethrough, TextQuote, Underline, Video, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -24,6 +24,8 @@ import { useCancelScheduledMessage, useScheduleMessage, useScheduledMessages } f
 import type { DirectoryPerson } from '../types';
 import { PersonAvatar } from './PersonAvatar';
 import { InJamMark } from '../presence';
+import { cancelUpload, retryUpload, startUpload, useUploads, type ChatUpload } from '../chat-outbox';
+import { VideoRecordingPanel, VoiceRecordingPanel } from './RecordingPanel';
 
 /** Pseudo-person so "@assistant" shows up in mention suggestions. Never stored as a mention token. */
 const ASSISTANT_PERSON: DirectoryPerson = {
@@ -45,6 +47,11 @@ export interface ComposerSubmit {
   body: string;
   mentions: string[];
   files: File[];
+  /**
+   * The same files, already uploading (with a channelId). Send the message with
+   * queueMessage: it waits for them by itself, and the composer is free at once.
+   */
+  uploads: ChatUpload[];
   onUploadProgress?: (fileName: string, percent: number) => void;
 }
 
@@ -64,6 +71,9 @@ interface ComposerProps {
   maxFileBytes?: number;
   onTypingChange?: (active: boolean) => void;
   onRecordingChange?: (kind: 'audio' | 'video' | null) => void;
+  /** Shown in the empty box instead of the placeholder, which stays the accessible name. */
+  placeholderHint?: string;
+  onCreatePoll?: () => void;
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer({
@@ -82,6 +92,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   maxFileBytes = Infinity,
   onTypingChange,
   onRecordingChange,
+  placeholderHint,
+  onCreatePoll,
 }, ref) {
   const [text, setText] = useState(initialText);
   const [files, setFiles] = useState<File[]>([]);
@@ -109,6 +121,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const discardRecordingRef = useRef(false);
   const recordingChangeRef = useRef(onRecordingChange);
   recordingChangeRef.current = onRecordingChange;
+  // Files start uploading when they are attached, not when the message is sent.
+  const uploadsRef = useRef(new Map<File, ChatUpload>());
+  const uploadEarly = Boolean(channelId && allowFiles);
+  const attached = useUploads(files.map((file) => uploadsRef.current.get(file)).filter((u): u is ChatUpload => Boolean(u)));
   const scheduled = useScheduledMessages(channelId, parentId);
   const scheduleMessage = useScheduleMessage();
   const cancelScheduled = useCancelScheduledMessage();
@@ -127,6 +143,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
     streamRef.current?.getTracks().forEach((track) => track.stop());
     recordingChangeRef.current?.(null);
+    // Attached but never sent.
+    uploadsRef.current.forEach(cancelUpload);
   }, []);
 
   useEffect(() => {
@@ -204,7 +222,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       next.push(file);
     }
     if (next.length > 0) {
-      setFiles((prev) => [...prev, ...next].slice(0, 10));
+      setFiles((prev) => {
+        const kept = [...prev, ...next].slice(0, 10);
+        if (uploadEarly && channelId) {
+          for (const file of kept) if (!uploadsRef.current.has(file)) uploadsRef.current.set(file, startUpload(channelId, file));
+        }
+        return kept;
+      });
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
   };
@@ -288,7 +312,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       };
       recorder.start(1000);
       setRecording(kind);
-      setPreviewStream(kind === 'video' ? stream : null);
+      setPreviewStream(stream);
       setRecordingSeconds(0);
       onTypingChange?.(false);
       onRecordingChange?.(kind);
@@ -335,22 +359,35 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setScheduleOpen(true);
   };
 
+  const removeFile = (index: number) => {
+    const file = files[index];
+    const upload = file && uploadsRef.current.get(file);
+    if (upload) cancelUpload(upload);
+    uploadsRef.current.delete(file);
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
   const submit = async () => {
     const trimmed = text.trim();
-    if ((!trimmed && files.length === 0) || sending || recording) return;
+    if ((!trimmed && files.length === 0) || sending || recording || attached.some((u) => u.status === 'failed')) return;
     onTypingChange?.(false);
     const { body, mentions } = namesToTokens(trimmed, mentionPeople);
     const pendingFiles = files;
+    const uploads = pendingFiles.map((file) => uploadsRef.current.get(file)).filter((u): u is ChatUpload => Boolean(u));
+    const queued = uploads.length > 0 && uploads.length === pendingFiles.length;
+    // The message waits for its files elsewhere; these are no longer the composer's to cancel.
+    if (queued) pendingFiles.forEach((file) => uploadsRef.current.delete(file));
     setSending(true);
-    if (pendingFiles.length > 0) setUploadProgress({ fileName: pendingFiles[0].name, percent: 0 });
+    if (pendingFiles.length > 0 && !queued) setUploadProgress({ fileName: pendingFiles[0].name, percent: 0 });
     // Clear immediately so sending feels instant; restore on failure.
     setText('');
     setFiles([]);
     try {
-      await onSubmit({ body, mentions, files: pendingFiles, onUploadProgress: (fileName, percent) => setUploadProgress({ fileName, percent }) });
+      await onSubmit({ body, mentions, files: pendingFiles, uploads: queued ? uploads : [], onUploadProgress: (fileName, percent) => setUploadProgress({ fileName, percent }) });
       setPicked(new Map());
     } catch (error) {
       setText(trimmed);
+      if (queued) pendingFiles.forEach((file, i) => uploadsRef.current.set(file, uploads[i]));
       setFiles(pendingFiles);
       toast.error(error instanceof Error ? error.message : 'Message not sent');
     } finally {
@@ -413,7 +450,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (event.dataTransfer.files.length > 0) addFiles(event.dataTransfer.files);
   };
 
-  const canSend = (text.trim().length > 0 || files.length > 0) && !sending && !recording;
+  const failedUpload = attached.some((u) => u.status === 'failed');
+  const canSend = (text.trim().length > 0 || files.length > 0) && !sending && !recording && !failedUpload;
 
   return (
     <div
@@ -487,24 +525,57 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
       {files.length > 0 ? (
         <div className="flex flex-wrap gap-1.5 border-b border-border px-2 pb-2 pt-2">
-          {files.map((file, index) => (
-            <span
-              key={`${file.name}-${index}`}
-              className="flex max-w-[220px] items-center gap-1.5 rounded-md border border-border bg-muted/50 py-1 pl-2 pr-1 text-[12px]"
-            >
-              <Paperclip className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate">{file.name}</span>
-              <span className="shrink-0 text-muted-foreground">{formatBytes(file.size)}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${file.name}`}
-                onClick={() => setFiles((prev) => prev.filter((_, i) => i !== index))}
-                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          {files.map((file, index) => {
+            const upload = uploadsRef.current.get(file);
+            const percent = Math.round((upload?.progress ?? 0) * 100);
+            return (
+              <span
+                key={`${file.name}-${index}`}
+                className={cn(
+                  'relative flex max-w-[240px] items-center gap-1.5 overflow-hidden rounded-md border bg-muted/50 py-1 pl-2 pr-1 text-[12px]',
+                  upload?.status === 'failed' ? 'border-destructive/50 bg-destructive/5' : 'border-border',
+                )}
+                title={upload?.status === 'failed' ? upload.error : undefined}
               >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
+                {upload?.status === 'failed' ? (
+                  <AlertCircle className="h-3 w-3 shrink-0 text-destructive" aria-hidden />
+                ) : upload?.status === 'done' ? (
+                  <Check className="h-3 w-3 shrink-0 text-emerald-600" aria-hidden />
+                ) : (
+                  <Paperclip className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+                )}
+                <span className="truncate">{file.name}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">
+                  {upload?.status === 'uploading' ? `${percent}%` : upload?.status === 'failed' ? 'Failed' : formatBytes(file.size)}
+                </span>
+                {upload?.status === 'failed' ? (
+                  <button type="button" aria-label={`Upload ${file.name} again`} onClick={() => retryUpload(upload)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                    <RotateCw className="h-3 w-3" />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label={`Remove ${file.name}`}
+                  onClick={() => removeFile(index)}
+                  className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+                {upload?.status === 'uploading' ? (
+                  <span
+                    role="progressbar"
+                    aria-label={`Uploading ${file.name}`}
+                    aria-valuenow={percent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-primary/15"
+                  >
+                    <span className="block h-full bg-primary transition-[width] duration-200" style={{ width: `${percent}%` }} />
+                  </span>
+                ) : null}
+              </span>
+            );
+          })}
         </div>
       ) : null}
 
@@ -533,7 +604,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ref={textareaRef}
           value={text}
           rows={1}
-          placeholder={placeholder}
+          placeholder={placeholderHint ?? placeholder}
           aria-label={placeholder}
           onChange={(e) => {
             setText(e.target.value);
@@ -555,15 +626,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         />
       </div>
 
-      {recording === 'video' && previewStream ? <LiveVideoPreview stream={previewStream} /> : null}
-
-      {recording ? (
-        <div className="mx-2 mb-2 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-[12px]">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-destructive" />
-          <span className="font-medium">Recording {recording} clip · {Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}</span>
-          <button type="button" onClick={() => stopRecording()} className="ml-auto font-medium text-primary hover:underline">Stop and attach</button>
-          <button type="button" onClick={() => stopRecording(true)} className="text-muted-foreground hover:underline">Discard</button>
-        </div>
+      {recording === 'video' && previewStream ? (
+        <VideoRecordingPanel stream={previewStream} seconds={recordingSeconds} onStop={() => stopRecording()} onDiscard={() => stopRecording(true)} />
+      ) : recording ? (
+        <VoiceRecordingPanel stream={previewStream} seconds={recordingSeconds} onStop={() => stopRecording()} onDiscard={() => stopRecording(true)} />
       ) : null}
 
       {uploadProgress ? (
@@ -591,6 +657,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <DropdownMenuContent align="start" side="top">
                 <DropdownMenuItem onSelect={() => { if (fileInputRef.current) { fileInputRef.current.accept = ''; fileInputRef.current.click(); } }}><Paperclip className="mr-2 h-4 w-4" />Upload a file</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => { if (fileInputRef.current) { fileInputRef.current.accept = 'image/*'; fileInputRef.current.click(); } }}>Upload an image</DropdownMenuItem>
+                {onCreatePoll ? <DropdownMenuItem onSelect={onCreatePoll}><BarChart3 className="mr-2 h-4 w-4" /> Create a poll</DropdownMenuItem> : null}
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -720,25 +787,6 @@ const ComposerIconButton = forwardRef<HTMLButtonElement, { label: string; childr
   ),
 );
 ComposerIconButton.displayName = 'ComposerIconButton';
-
-function LiveVideoPreview({ stream }: { stream: MediaStream }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.srcObject = stream;
-    return () => { video.srcObject = null; };
-  }, [stream]);
-
-  return (
-    <div className="mx-2 mb-2 max-w-sm overflow-hidden rounded-lg border border-border bg-black">
-      <div className="relative">
-        <video ref={videoRef} autoPlay muted playsInline className="aspect-video w-full object-cover" aria-label="Live camera preview" />
-        <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-black/65 px-2 py-1 text-[11px] font-semibold text-white"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> Live preview</span>
-      </div>
-    </div>
-  );
-}
 
 function VideoClipPreview({ file }: { file: File }) {
   const [url, setUrl] = useState<string>();

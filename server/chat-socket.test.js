@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -9,6 +9,8 @@ const channelId = '11111111-1111-4111-8111-111111111111';
 const otherChannelId = '22222222-2222-4222-8222-222222222222';
 const messageId = '33333333-3333-4333-8333-333333333333';
 const threadId = '44444444-4444-4444-8444-444444444444';
+const driveId = '55555555-5555-4555-8555-555555555555';
+const pollId = '66666666-6666-4666-8666-666666666666';
 
 function acknowledge(socket, event, payload) {
   return new Promise((resolve) => socket.emit(event, payload, resolve));
@@ -100,4 +102,86 @@ test('Socket.IO authenticates and routes typing, recording, and saved-message si
   const [stopEvent] = await stopped;
   assert.equal(stopEvent.active, false);
   assert.equal(stopEvent.sessionId, typingEvent.sessionId);
+});
+
+test('a deleted channel is announced to those who have it open, once it is really gone', async (t) => {
+  const server = createServer();
+  let exists = true;
+  const gateway = attachChatSocket(server, {
+    authenticate: async (token) => ({ userId: token, expiresAt: Date.now() + 60_000 }),
+    authorize: async () => ({ canRead: exists, canPost: exists }),
+    verifyMessage: async () => false,
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const sockets = [];
+  const client = async (token) => {
+    const socket = connect(url, { transports: ['websocket'], auth: { token }, reconnection: false });
+    sockets.push(socket);
+    await once(socket, 'connect');
+    return socket;
+  };
+  t.after(async () => {
+    sockets.forEach((socket) => socket.disconnect());
+    await new Promise((resolve) => gateway.close(resolve));
+  });
+  const admin = await client('admin');
+  const member = await client('member');
+  await acknowledge(admin, 'chat:join', { channelId, parentId: null });
+  await acknowledge(member, 'chat:join', { channelId, parentId: null });
+  const told = [];
+  member.on('chat:channel:removed', (event) => told.push(event));
+
+  // Still there: nobody is told anything.
+  admin.emit('chat:channel:removed', { channelId });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(told, []);
+
+  exists = false;
+  const removed = once(member, 'chat:channel:removed');
+  admin.emit('chat:channel:removed', { channelId });
+  assert.deepEqual((await removed)[0], { channelId });
+});
+
+test('Drive note and poll signals stay inside authorized rooms', async (t) => {
+  const server = createServer((_request, response) => response.writeHead(404).end());
+  const gateway = attachChatSocket(server, {
+    authenticate: async (userId) => ({
+      userId, expiresAt: Date.now() + 60_000,
+      db: { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: pollId }, error: null }) }) }) }) }) },
+    }),
+    authorize: async () => ({ canRead: true, canPost: true }),
+    authorizeDrive: async (actor) => actor.userId !== 'outsider',
+    verifyMessage: async () => true,
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const sockets = [];
+  const client = async (userId) => {
+    const socket = connect(url, { transports: ['websocket'], auth: { token: userId }, reconnection: false });
+    sockets.push(socket);
+    await once(socket, 'connect');
+    return socket;
+  };
+  t.after(async () => { sockets.forEach((socket) => socket.disconnect()); await new Promise((resolve) => gateway.close(resolve)); });
+  const alice = await client('alice');
+  const bob = await client('bob');
+  const outsider = await client('outsider');
+  assert.equal((await acknowledge(alice, 'drive:join', { driveId })).ok, true);
+  assert.equal((await acknowledge(bob, 'drive:join', { driveId })).ok, true);
+  assert.equal((await acknowledge(outsider, 'drive:join', { driveId })).ok, false);
+  const unauthorized = [];
+  outsider.on('drive:notes:changed', (event) => unauthorized.push(event));
+  const note = once(bob, 'drive:notes:changed');
+  alice.emit('drive:notes:changed', { driveId });
+  assert.deepEqual((await note)[0], { driveId });
+  assert.deepEqual(unauthorized, []);
+
+  assert.equal((await acknowledge(alice, 'chat:join', { channelId })).ok, true);
+  assert.equal((await acknowledge(bob, 'chat:join', { channelId })).ok, true);
+  const poll = once(bob, 'chat:poll:changed');
+  alice.emit('chat:poll:changed', { channelId, pollId });
+  assert.deepEqual((await poll)[0], { channelId, pollId });
 });
