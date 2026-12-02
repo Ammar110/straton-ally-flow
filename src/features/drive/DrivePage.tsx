@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import {
   AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Download, Eye, FolderOpen, FolderPlus, LayoutGrid, Link2, List, LockKeyhole, MoreHorizontal, MoveRight, Pencil, Search, Settings2, Trash2, Upload,
@@ -65,6 +65,9 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [searchParams] = useSearchParams();
+  const linkedFileId = searchParams.get('file');
+  const openedLinked = useRef(false);
   const close = () => setDialog(null);
 
   const canEdit = roleCanEdit(drive.my_role);
@@ -78,6 +81,15 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
     const all = buildEntries(here, files.data ?? [], sizes, sort);
     return q ? all.filter((e) => e.name.toLowerCase().includes(q)) : all;
   }, [folders.data, files.data, sizes, sort, query, folderId]);
+
+  // A "?file=" link from chat opens that file's preview once; closing it stays closed.
+  useEffect(() => {
+    if (!linkedFileId || openedLinked.current) return;
+    const entry = entries.find((e) => e.kind === 'file' && e.id === linkedFileId);
+    if (!entry) return;
+    openedLinked.current = true;
+    setDialog({ type: 'preview', entry });
+  }, [linkedFileId, entries]);
 
   // A file dropped outside the drop area would otherwise replace the app in this tab.
   useEffect(() => {

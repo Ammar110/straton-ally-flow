@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Label as FieldLabel } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -327,7 +328,14 @@ function ColumnsTab({ bundle }: { bundle: ProjectBundle }) {
               type="button"
               aria-label={`Delete ${s.name}`}
               disabled={statuses.length <= 1}
-              onClick={() => window.confirm(`Delete the "${s.name}" column?`) && remove.mutate(s.id, { onError })}
+              onClick={() => {
+                void confirmDialog({
+                  title: `Delete the "${s.name}" column?`,
+                  description: 'Tasks in this column move to the first column.',
+                  confirmLabel: 'Delete column',
+                  destructive: true,
+                }).then((ok) => { if (ok) remove.mutate(s.id, { onError }); });
+              }}
               className="flex h-8 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-30"
             >
               <Trash2 className="h-3.5 w-3.5" />

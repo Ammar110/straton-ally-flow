@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { endOfMonth, format, parseISO } from 'date-fns';
 import { Calendar, Clock, Search, Plus, Check, X, Coffee, LogOutIcon, Edit, Trash2, Filter, RotateCcw, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -613,7 +614,12 @@ export default function Attendance() {
   };
 
   const handleDeleteAttendance = async (record: AttendanceRecord) => {
-    const confirmed = window.confirm(`Delete attendance record for ${record.employee.full_name} on ${format(new Date(record.date + 'T12:00:00'), 'MMM d, yyyy')}?`);
+    const confirmed = await confirmDialog({
+      title: `Delete the attendance record for ${record.employee.full_name}?`,
+      description: `${format(new Date(record.date + 'T12:00:00'), 'MMM d, yyyy')}. This cannot be undone.`,
+      confirmLabel: 'Delete record',
+      destructive: true,
+    });
     if (!confirmed) return;
 
     setDeletingRecordId(record.id);
