@@ -29,7 +29,7 @@ function originIsAllowed(origin, request, allowedOrigins) {
 }
 
 /** Attach ephemeral chat events to the existing HTTP server. Stored messages remain in Supabase. */
-export function attachChatSocket(httpServer, { authenticate, authorize, verifyMessage, allowedOrigins = [], presenceOptions }) {
+export function attachChatSocket(httpServer, { authenticate, authorize, authorizeDrive, verifyMessage, allowedOrigins = [], presenceOptions }) {
   const origins = new Set(allowedOrigins.map((value) => new URL(value).origin));
   const io = new Server(httpServer, {
     path: '/socket.io',
@@ -55,9 +55,12 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
   io.on('connection', (socket) => {
     const actor = socket.data.actor;
     const rooms = new Map();
+    const driveRooms = new Map();
     const roomVersions = new Map();
     const activityTimers = new Map();
     let lastMessageSignalAt = 0;
+    let lastDriveSignalAt = 0;
+    let lastPollSignalAt = 0;
     const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, actor.expiresAt - Date.now()));
 
     // Before anything else is awaited: whoever is told must be told about this one too.
@@ -175,6 +178,49 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
       leaveRoom(room);
     });
 
+    socket.on('drive:join', async (payload, acknowledge) => {
+      const driveId = payload?.driveId;
+      if (!UUID.test(driveId ?? '') || !authorizeDrive) return acknowledge?.({ ok: false });
+      try {
+        if (!await authorizeDrive(actor, driveId) || !socket.connected) return acknowledge?.({ ok: false });
+        const key = `drive:notes:${driveId}`;
+        await socket.join(key);
+        driveRooms.set(driveId, { key, checkedAt: Date.now() });
+        acknowledge?.({ ok: true });
+      } catch { acknowledge?.({ ok: false }); }
+    });
+    socket.on('drive:leave', (payload) => {
+      const driveId = payload?.driveId;
+      const room = driveRooms.get(driveId);
+      if (room) { socket.leave(room.key); driveRooms.delete(driveId); }
+    });
+    socket.on('drive:notes:changed', async (payload) => {
+      const driveId = payload?.driveId;
+      const room = driveRooms.get(driveId);
+      if (!room || !authorizeDrive || Date.now() - lastDriveSignalAt < 250) return;
+      lastDriveSignalAt = Date.now();
+      try {
+        if (!await authorizeDrive(actor, driveId) || !socket.connected || driveRooms.get(driveId) !== room) {
+          socket.leave(room.key); driveRooms.delete(driveId); return;
+        }
+        room.checkedAt = Date.now();
+        socket.to(room.key).emit('drive:notes:changed', { driveId });
+      } catch { socket.leave(room.key); driveRooms.delete(driveId); }
+    });
+
+    socket.on('chat:poll:changed', async (payload) => {
+      const channelId = payload?.channelId;
+      const pollId = payload?.pollId;
+      if (!UUID.test(channelId ?? '') || !UUID.test(pollId ?? '') || !rooms.has(chatRoom(channelId)) || Date.now() - lastPollSignalAt < 250) return;
+      lastPollSignalAt = Date.now();
+      try {
+        const access = await authorize(actor, channelId, null);
+        if (!access?.canRead || !socket.connected) return;
+        const { data, error } = await actor.db.from('chat_polls').select('id').eq('id', pollId).eq('channel_id', channelId).maybeSingle();
+        if (!error && data) socket.to(chatRoom(channelId)).emit('chat:poll:changed', { channelId, pollId });
+      } catch { /* A failed signal never changes stored votes. */ }
+    });
+
     const recheckTimer = setInterval(async () => {
       for (const room of rooms.values()) {
         try {
@@ -189,6 +235,12 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
           leaveRoom(room);
         }
       }
+      if (authorizeDrive) for (const [driveId, room] of driveRooms) {
+        try {
+          if (!await authorizeDrive(actor, driveId)) { socket.leave(room.key); driveRooms.delete(driveId); }
+          else room.checkedAt = Date.now();
+        } catch { socket.leave(room.key); driveRooms.delete(driveId); }
+      }
     }, ACCESS_RECHECK_MS);
 
     socket.on('disconnecting', () => {
@@ -196,6 +248,7 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
       clearInterval(recheckTimer);
       for (const room of rooms.values()) stopActivity(room);
       rooms.clear();
+      driveRooms.clear();
       roomVersions.clear();
       here.end();
     });

@@ -43,9 +43,7 @@ export default function Settings() {
                 </div>
               </div>
               <div className="pt-2">
-                <Button variant="outline" disabled>
-                  Update Profile (Coming Soon)
-                </Button>
+                <Button variant="outline" asChild><Link to="/admin/profile">Edit profile</Link></Button>
               </div>
             </CardContent>
           </Card>
