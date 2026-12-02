@@ -12,6 +12,7 @@ import { useDirectory } from '@/features/chat/api';
 import { cn } from '@/lib/utils';
 import { useDrive, useDriveStatus, useFiles, useFolders, useFolderSizes, useItemMutations, useLockDrive } from './api';
 import { EmptyState, ItemIcon, RowSkeleton } from './components/bits';
+import { DriveOfficeSection } from '@/features/office/components/DriveOfficeSection';
 import { EditLockBanner, LockedDrive } from './components/DriveLock';
 import { DriveSettingsDialog, MoveDialog, NameDialog, ShareDialog, errorText } from './components/dialogs';
 import { PreviewDialog, startDownload } from './components/PreviewDialog';
@@ -351,6 +352,7 @@ function Browser({ drive, folderId }: { drive: Drive; folderId: string | null })
               <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter this folder" aria-label="Filter this folder" className="h-8 pl-7 text-[13px]" />
             </div>
+            <DriveOfficeSection driveId={drive.id} folderId={folderId ?? null} canCreate={canEdit} filter={query} />
             {entries.length === 0 ? (
               query.trim() ? (
                 <EmptyState icon={Search} title="No matches in this folder" />
