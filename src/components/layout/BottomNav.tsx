@@ -8,6 +8,8 @@ import {
   Menu,
   LogOut,
   Settings,
+  Calculator,
+  WalletCards,
 } from 'lucide-react';
 import {
   Sheet,
@@ -23,18 +25,22 @@ import { ThemeToggle } from '@/components/ui/theme-toggle';
 
 const mainNavItems = [
   { icon: LayoutDashboard, label: 'Home', href: '/admin/dashboard' },
-  { icon: Users, label: 'Team', href: '/admin/employees' },
+  { icon: Users, label: 'Team', href: '/admin/recruitment?tab=employees' },
   { icon: Clock, label: 'Attendance', href: '/admin/attendance' },
   { icon: Wallet, label: 'Payroll', href: '/admin/salaries' },
 ];
 
 const moreNavItems = [
   { label: 'Dashboard', href: '/admin/dashboard' },
-  { label: 'Employees', href: '/admin/employees' },
+  { label: 'Employees', href: '/admin/recruitment?tab=employees' },
   { label: 'Attendance', href: '/admin/attendance' },
   { label: 'Payroll', href: '/admin/salaries' },
   { label: 'Leave Management', href: '/admin/leave' },
   { label: 'Recruitment', href: '/admin/recruitment' },
+  { label: 'Work Management', href: '/admin/work' },
+  { label: 'FlowMath', href: '/flowmath/dashboard' },
+  { label: 'FlowPay', href: '/flowpay/dashboard' },
+  { label: 'Logs', href: '/admin/logs' },
   { label: 'Settings', href: '/admin/settings' },
 ];
 
@@ -50,8 +56,8 @@ export function BottomNav() {
   };
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-card border-t border-border md:hidden">
-      <div className="flex items-center justify-around h-14 px-2">
+    <nav className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-card/95 backdrop-blur-xl md:hidden">
+      <div className="flex items-center justify-around h-16 px-2">
         {mainNavItems.map((item) => {
           const isActive = location.pathname === item.href;
           return (
@@ -61,11 +67,11 @@ export function BottomNav() {
               className={cn(
                 'flex flex-col items-center justify-center flex-1 h-full gap-0.5 text-[10px] font-medium transition-colors',
                 isActive
-                  ? 'text-success'
+                  ? 'text-primary'
                   : 'text-muted-foreground'
               )}
             >
-              <item.icon className={cn('h-5 w-5', isActive && 'text-success')} />
+              <item.icon className={cn('h-5 w-5', isActive && 'text-primary')} />
               <span>{item.label}</span>
             </Link>
           );
@@ -96,11 +102,13 @@ export function BottomNav() {
                     className={cn(
                       'flex items-center gap-2 p-2.5 rounded-lg text-xs font-medium transition-colors',
                       isActive
-                        ? 'bg-success/10 text-success'
+                        ? 'bg-primary/10 text-primary'
                         : 'bg-muted text-foreground hover:bg-muted/80'
                     )}
                   >
                     <span>{item.label}</span>
+                    {item.label === 'FlowMath' ? <Calculator className="h-4 w-4 ml-auto" /> : null}
+                    {item.label === 'ManagePay' ? <WalletCards className="h-4 w-4 ml-auto" /> : null}
                   </Link>
                 );
               })}

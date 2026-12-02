@@ -2,11 +2,10 @@ import { useState } from 'react';
 import { 
   LayoutDashboard, 
   Clock, 
-  DollarSign, 
+  Banknote, 
   CheckSquare, 
   Users, 
   Bell, 
-  MessageSquare, 
   LogOut,
   Menu,
   X
@@ -27,11 +26,10 @@ interface EmployeeLayoutProps {
 const navigationItems = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'attendance', label: 'Attendance', icon: Clock },
-  { id: 'salary', label: 'Salary', icon: DollarSign },
+  { id: 'salary', label: 'Salary', icon: Banknote },
   { id: 'tasks', label: 'Tasks', icon: CheckSquare },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'chat', label: 'Chat', icon: MessageSquare },
 ];
 
 export function EmployeeLayout({ children, currentPage, onPageChange }: EmployeeLayoutProps) {

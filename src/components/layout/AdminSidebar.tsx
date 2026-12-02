@@ -3,10 +3,11 @@ import {
   LayoutDashboard,
   Users,
   Calendar,
-  DollarSign,
+  Banknote,
   Clock,
   Shield,
   Settings,
+  FileText,
   LogOut,
   ChevronRight,
   Building2,
@@ -25,8 +26,8 @@ const navItems = [
     icon: LayoutDashboard,
   },
   {
-    title: 'Employees',
-    href: '/admin/employees',
+    title: 'Recruitment',
+    href: '/admin/recruitment',
     icon: Users,
   },
   {
@@ -42,7 +43,7 @@ const navItems = [
   {
     title: 'Salary & Wages',
     href: '/admin/salaries',
-    icon: DollarSign,
+    icon: Banknote,
   },
   {
     title: 'Leave Management',
@@ -53,6 +54,11 @@ const navItems = [
     title: 'Permissions',
     href: '/admin/permissions',
     icon: Shield,
+  },
+  {
+    title: 'Logs',
+    href: '/admin/logs',
+    icon: FileText,
   },
 ];
 

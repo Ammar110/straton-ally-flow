@@ -16,7 +16,7 @@ export default {
     extend: {
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
-        display: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
+        display: ['Inter', 'system-ui', 'sans-serif'],
       },
       colors: {
         border: "hsl(var(--border))",
@@ -64,6 +64,11 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        rail: {
+          DEFAULT: "hsl(var(--rail-background))",
+          foreground: "hsl(var(--rail-foreground))",
+          active: "hsl(var(--rail-active))",
+        },
         sidebar: {
           DEFAULT: "hsl(var(--sidebar-background))",
           foreground: "hsl(var(--sidebar-foreground))",
@@ -81,9 +86,12 @@ export default {
         sm: "calc(var(--radius) - 4px)",
       },
       boxShadow: {
-        'soft': '0 2px 8px -2px rgba(0, 0, 0, 0.05)',
-        'elevated': '0 4px 12px -2px rgba(0, 0, 0, 0.08)',
-        'accent': '0 4px 14px -3px hsl(45 90% 60% / 0.3)',
+        'soft': 'var(--shadow-sm)',
+        'elevated': 'var(--shadow-md)',
+        'card': 'var(--shadow-card)',
+        'teal-glow': 'var(--shadow-teal-glow)',
+        'accent': 'var(--shadow-accent-glow)',
+        'coral-glow': 'var(--shadow-coral-glow)',
       },
       keyframes: {
         "accordion-down": {

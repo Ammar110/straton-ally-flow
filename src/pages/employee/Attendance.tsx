@@ -1,13 +1,19 @@
 import { AttendanceSystem } from '@/components/employee/AttendanceSystemNew';
+import { AttendanceStats } from '@/components/employee/AttendanceStats';
 
 export default function AttendancePage() {
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Attendance</h1>
-        <p className="text-muted-foreground">Mark your attendance and view your attendance history</p>
+    <div className="space-y-4">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Attendance</h1>
+          <p className="page-subtitle">
+            {new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+          </p>
+        </div>
       </div>
       <AttendanceSystem />
+      <AttendanceStats />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Building2, Plus, Edit, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,8 +14,17 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { driveKeys } from '@/features/drive/api';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string') {
+    return (error as { message: string }).message;
+  }
+  return fallback;
+}
 
 interface Department {
   id: string;
@@ -24,6 +34,7 @@ interface Department {
 }
 
 export default function Departments() {
+  const queryClient = useQueryClient();
   const [departments, setDepartments] = useState<Department[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -35,25 +46,16 @@ export default function Departments() {
     try {
       const { data, error } = await supabase
         .from('departments')
-        .select('id, name, description')
+        .select('id, name, description, employees(count)')
         .order('name');
 
       if (error) throw error;
 
       if (data) {
-        const withCounts = await Promise.all(
-          data.map(async (dept) => {
-            const { count } = await supabase
-              .from('employees')
-              .select('*', { count: 'exact', head: true })
-              .eq('department_id', dept.id);
-
-            return {
-              ...dept,
-              employee_count: count || 0,
-            };
-          })
-        );
+        const withCounts = data.map(({ employees, ...dept }) => ({
+          ...dept,
+          employee_count: (employees as unknown as { count: number }[] | null)?.[0]?.count ?? 0,
+        }));
         setDepartments(withCounts);
       }
     } catch (error) {
@@ -110,11 +112,12 @@ export default function Departments() {
       setIsDialogOpen(false);
       setEditingDept(null);
       setFormData({ name: '', description: '' });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
       fetchDepartments();
     } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to save department',
+        description: errorMessage(error, 'Failed to save department'),
         variant: 'destructive',
       });
     }
@@ -138,11 +141,12 @@ export default function Departments() {
         title: 'Success',
         description: 'Department deleted',
       });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
       fetchDepartments();
     } catch (error: unknown) {
       toast({
         title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to delete department',
+        description: errorMessage(error, 'Failed to delete department'),
         variant: 'destructive',
       });
     }

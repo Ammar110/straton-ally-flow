@@ -1,214 +1,473 @@
-import { useState, useEffect } from 'react';
-import { Bell, Check, CheckCircle, XCircle, AlertTriangle, Info, Calendar, DollarSign, Users, MessageSquare, Square, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Bell, Check, AtSign, Headphones, MessageSquare, MessageSquareReply, Trash2, Loader2, ArrowUpRight, Clock, AlarmClock, Timer, ShieldCheck, ShieldX } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
-import { format, formatDistanceToNow } from 'date-fns';
+import { formatDistanceToNow } from 'date-fns';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
 
-interface Notification {
+type WorkNotificationType =
+  | 'mention'
+  | 'message'
+  | 'huddle_started'
+  | 'chat_reminder'
+  | 'thread_reply'
+  | 'attendance_checkout_reminder'
+  | 'attendance_auto_checkout'
+  | 'overtime_request'
+  | 'overtime_approved'
+  | 'overtime_declined'
+  | 'early_checkout_request'
+  | 'early_checkout_response';
+
+interface WorkNotification {
   id: string;
+  user_id: string;
+  actor_id: string | null;
+  office_id: string | null;
+  channel_id: string | null;
+  message_id: string | null;
+  type: WorkNotificationType;
   title: string;
-  message: string;
-  type: 'info' | 'success' | 'warning' | 'error' | 'task' | 'salary' | 'attendance' | 'team';
+  body: string | null;
+  action_url: string | null;
+  metadata: Record<string, unknown>;
   is_read: boolean;
   created_at: string;
-  action_url?: string;
-  action_text?: string;
-  priority: 'low' | 'medium' | 'high';
 }
 
-const mockNotifications: Notification[] = [
-  {
-    id: '1',
-    title: 'Task Assigned',
-    message: 'You have been assigned a new task: "Design new landing page"',
-    type: 'task',
-    is_read: false,
-    created_at: '2024-01-28T10:30:00Z',
-    action_url: '/tasks',
-    action_text: 'View Task',
-    priority: 'high'
-  },
-  {
-    id: '2',
-    title: 'Salary Processed',
-    message: 'Your salary for January 2024 has been processed and will be credited by 5th February.',
-    type: 'salary',
-    is_read: false,
-    created_at: '2024-01-28T09:15:00Z',
-    action_url: '/salary',
-    action_text: 'View Payslip',
-    priority: 'medium'
-  },
-  {
-    id: '3',
-    title: 'Attendance Reminder',
-    message: 'Don\'t forget to mark your attendance for today. Check-in time is approaching.',
-    type: 'attendance',
-    is_read: true,
-    created_at: '2024-01-28T08:45:00Z',
-    action_url: '/attendance',
-    action_text: 'Mark Attendance',
-    priority: 'high'
-  },
-  {
-    id: '4',
-    title: 'Team Meeting',
-    message: 'Sprint planning meeting scheduled for tomorrow at 10:00 AM in Conference Room A.',
-    type: 'team',
-    is_read: true,
-    created_at: '2024-01-27T16:30:00Z',
-    action_url: '/calendar',
-    action_text: 'Add to Calendar',
-    priority: 'medium'
-  },
-  {
-    id: '5',
-    title: 'System Maintenance',
-    message: 'The HR system will be under maintenance this weekend from 2:00 AM to 6:00 AM.',
-    type: 'info',
-    is_read: true,
-    created_at: '2024-01-27T14:00:00Z',
-    priority: 'low'
-  },
-  {
-    id: '6',
-    title: 'Leave Request Approved',
-    message: 'Your leave request for February 5-7, 2024 has been approved.',
-    type: 'success',
-    is_read: false,
-    created_at: '2024-01-27T11:20:00Z',
-    action_url: '/leave',
-    action_text: 'View Details',
-    priority: 'medium'
-  },
-  {
-    id: '7',
-    title: 'Project Deadline',
-    message: 'Website Redesign project deadline is approaching. Only 3 days left.',
-    type: 'warning',
-    is_read: false,
-    created_at: '2024-01-27T10:00:00Z',
-    action_url: '/projects',
-    action_text: 'View Project',
-    priority: 'high'
-  },
-  {
-    id: '8',
-    title: 'New Team Member',
-    message: 'Welcome Sarah Wilson to the Engineering team as Backend Developer.',
-    type: 'team',
-    is_read: true,
-    created_at: '2024-01-26T15:30:00Z',
-    priority: 'low'
-  }
+interface ProfileLite {
+  id: string;
+  full_name: string;
+  avatar_url: string | null;
+}
+
+const notificationTypes: WorkNotificationType[] = [
+  'mention',
+  'message',
+  'huddle_started',
+  'chat_reminder',
+  'thread_reply',
+  'attendance_checkout_reminder',
+  'attendance_auto_checkout',
+  'overtime_request',
+  'overtime_approved',
+  'overtime_declined',
+  'early_checkout_request',
+  'early_checkout_response',
 ];
 
+const normalizeNotificationType = (type: string): WorkNotificationType =>
+  notificationTypes.includes(type as WorkNotificationType) ? (type as WorkNotificationType) : 'message';
+
+const notificationTypeLabels: Record<WorkNotificationType, string> = {
+  mention: 'Mention',
+  message: 'Message',
+  huddle_started: 'Jam',
+  chat_reminder: 'Message reminder',
+  thread_reply: 'Thread reply',
+  attendance_checkout_reminder: 'Checkout reminder',
+  attendance_auto_checkout: 'Auto checkout',
+  overtime_request: 'Overtime request',
+  overtime_approved: 'Overtime approved',
+  overtime_declined: 'Overtime declined',
+  early_checkout_request: 'Early checkout request',
+  early_checkout_response: 'Early checkout',
+};
+
 export function Notifications() {
-  const [notifications, setNotifications] = useState<Notification[]>(mockNotifications);
-  const [filterType, setFilterType] = useState<string>('all');
-  const [filterRead, setFilterRead] = useState<string>('all');
-  const [selectedNotifications, setSelectedNotifications] = useState<string[]>([]);
+  const navigate = useNavigate();
+  const { user } = useAuth();
   const { toast } = useToast();
+  const [notifications, setNotifications] = useState<WorkNotification[]>([]);
+  const [profilesById, setProfilesById] = useState<Record<string, ProfileLite>>({});
+  const [loading, setLoading] = useState(true);
+  const [filterType, setFilterType] = useState<'all' | WorkNotificationType>('all');
+  const [filterRead, setFilterRead] = useState<'all' | 'read' | 'unread'>('all');
+  const [selectedNotifications, setSelectedNotifications] = useState<string[]>([]);
+  const [notificationPermission, setNotificationPermission] = useState<'unsupported' | 'default' | 'denied' | 'granted'>('unsupported');
+  const [overtimeSubmittingFor, setOvertimeSubmittingFor] = useState<string | null>(null);
+  const [pushStatus, setPushStatus] = useState<'unsupported' | 'disabled' | 'enabled'>('unsupported');
+  const [pushConfigAvailable, setPushConfigAvailable] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
 
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
-  const getNotificationIcon = (type: Notification['type']) => {
+  const getPushPublicKey = () => import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY as string | undefined;
+
+  const decodeBase64Url = (value: string) => {
+    const padded = `${value}${'='.repeat((4 - (value.length % 4)) % 4)}`.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = window.atob(padded);
+    return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  };
+
+  const upsertPushSubscription = async (subscription: PushSubscription) => {
+    const json = subscription.toJSON();
+    const endpoint = json.endpoint;
+    if (!endpoint) throw new Error('Push subscription endpoint missing.');
+
+    const client = supabase as unknown as {
+      from: (table: string) => {
+        upsert: (values: Record<string, unknown>, options?: Record<string, unknown>) => Promise<{ error: Error | null }>;
+        delete: () => { eq: (column: string, value: string) => Promise<{ error: Error | null }> };
+      };
+    };
+
+    const { error } = await client.from('notification_push_subscriptions').upsert(
+      {
+        user_id: user?.id,
+        endpoint,
+        subscription: json,
+        user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : null,
+        last_seen_at: new Date().toISOString(),
+      },
+      { onConflict: 'endpoint' },
+    );
+
+    if (error) throw error;
+  };
+
+  const syncPushStatus = async () => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setPushStatus('unsupported');
+      return;
+    }
+
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    setPushStatus(subscription ? 'enabled' : 'disabled');
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (typeof Notification === 'undefined') {
+      setNotificationPermission('unsupported');
+      return;
+    }
+    setNotificationPermission(Notification.permission);
+  }, []);
+
+  useEffect(() => {
+    const publicKey = getPushPublicKey();
+    setPushConfigAvailable(Boolean(publicKey));
+    void syncPushStatus();
+  }, []);
+
+  const enablePushNotifications = async () => {
+    if (typeof window === 'undefined') return;
+    const publicKey = getPushPublicKey();
+
+    if (!publicKey) {
+      toast({
+        title: 'Push not configured',
+        description: 'Set VITE_WEB_PUSH_PUBLIC_KEY to enable true push notifications.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      toast({
+        title: 'Push not supported',
+        description: 'This browser does not support push subscriptions.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setPushBusy(true);
+    try {
+      const permission =
+        typeof Notification === 'undefined' ? 'denied' : await Notification.requestPermission();
+      setNotificationPermission(permission);
+
+      if (permission !== 'granted') {
+        throw new Error('Notification permission was not granted.');
+      }
+
+      const registration = await navigator.serviceWorker.ready;
+      const existing = await registration.pushManager.getSubscription();
+      const subscription =
+        existing ??
+        (await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeBase64Url(publicKey),
+        }));
+
+      await upsertPushSubscription(subscription);
+      setPushStatus('enabled');
+      toast({ title: 'Push notifications enabled' });
+    } catch (error) {
+      toast({
+        title: 'Push setup failed',
+        description: error instanceof Error ? error.message : 'Failed to enable push notifications.',
+        variant: 'destructive',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const disablePushNotifications = async () => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+
+    setPushBusy(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        const endpoint = subscription.endpoint;
+        await subscription.unsubscribe();
+
+        const client = supabase as unknown as {
+          from: (table: string) => {
+            delete: () => { eq: (column: string, value: string) => Promise<{ error: Error | null }> };
+          };
+        };
+        await client.from('notification_push_subscriptions').delete().eq('endpoint', endpoint);
+      }
+
+      setPushStatus('disabled');
+      toast({ title: 'Push notifications disabled' });
+    } catch (error) {
+      toast({
+        title: 'Push disable failed',
+        description: error instanceof Error ? error.message : 'Failed to disable push notifications.',
+        variant: 'destructive',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const requestDesktopPermission = async () => {
+    if (typeof window === 'undefined') return;
+    if (typeof Notification === 'undefined') {
+      toast({ title: 'Desktop notifications not supported' });
+      return;
+    }
+
+    const permission = await Notification.requestPermission();
+    setNotificationPermission(permission);
+
+    if (permission === 'granted') {
+      toast({ title: 'Desktop notifications enabled' });
+    } else if (permission === 'denied') {
+      toast({ title: 'Desktop notifications blocked', description: 'Enable them in your browser settings.' });
+    }
+  };
+
+  const getNotificationIcon = (type: WorkNotificationType) => {
     switch (type) {
-      case 'success':
-        return <CheckCircle className="h-4 w-4 text-green-600" />;
-      case 'warning':
-        return <AlertTriangle className="h-4 w-4 text-yellow-600" />;
-      case 'error':
-        return <XCircle className="h-4 w-4 text-red-600" />;
-      case 'task':
-        return <Square className="h-4 w-4 text-blue-600" />;
-      case 'salary':
-        return <DollarSign className="h-4 w-4 text-green-600" />;
-      case 'attendance':
-        return <Calendar className="h-4 w-4 text-purple-600" />;
-      case 'team':
-        return <Users className="h-4 w-4 text-orange-600" />;
-      default:
-        return <Info className="h-4 w-4 text-gray-600" />;
+      case 'mention':
+        return <AtSign className="h-4 w-4 text-blue-600" />;
+      case 'message':
+        return <MessageSquare className="h-4 w-4 text-green-600" />;
+      case 'huddle_started':
+        return <Headphones className="h-4 w-4 text-primary" />;
+      case 'chat_reminder':
+        return <AlarmClock className="h-4 w-4 text-primary" />;
+      case 'thread_reply':
+        return <MessageSquareReply className="h-4 w-4 text-blue-600" />;
+      case 'attendance_checkout_reminder':
+        return <AlarmClock className="h-4 w-4 text-amber-600" />;
+      case 'attendance_auto_checkout':
+        return <Clock className="h-4 w-4 text-red-600" />;
+      case 'overtime_request':
+        return <Timer className="h-4 w-4 text-purple-600" />;
+      case 'overtime_approved':
+        return <ShieldCheck className="h-4 w-4 text-green-600" />;
+      case 'overtime_declined':
+        return <ShieldX className="h-4 w-4 text-red-600" />;
+      case 'early_checkout_request':
+        return <Clock className="h-4 w-4 text-amber-600" />;
+      case 'early_checkout_response':
+        return <LogOutIconCompat />;
     }
   };
 
-  const getPriorityColor = (priority: Notification['priority']) => {
-    switch (priority) {
-      case 'high':
-        return 'border-l-red-500 bg-red-50';
-      case 'medium':
-        return 'border-l-yellow-500 bg-yellow-50';
-      case 'low':
-        return 'border-l-gray-500 bg-gray-50';
-      default:
-        return 'border-l-gray-500 bg-white';
-    }
-  };
+  const LogOutIconCompat = () => <Clock className="h-4 w-4 text-blue-600" />;
 
-  const getTypeColor = (type: Notification['type']) => {
-    switch (type) {
-      case 'success':
-        return 'bg-green-100 text-green-800';
-      case 'warning':
-        return 'bg-yellow-100 text-yellow-800';
-      case 'error':
-        return 'bg-red-100 text-red-800';
-      case 'task':
-        return 'bg-blue-100 text-blue-800';
-      case 'salary':
-        return 'bg-green-100 text-green-800';
-      case 'attendance':
-        return 'bg-purple-100 text-purple-800';
-      case 'team':
-        return 'bg-orange-100 text-orange-800';
-      default:
-        return 'bg-gray-100 text-gray-800';
-    }
-  };
+  const filteredNotifications = useMemo(() => {
+    return notifications.filter((notification) => {
+      const matchesType = filterType === 'all' || notification.type === filterType;
+      const matchesRead =
+        filterRead === 'all' ||
+        (filterRead === 'read' && notification.is_read) ||
+        (filterRead === 'unread' && !notification.is_read);
 
-  const filteredNotifications = notifications.filter(notification => {
-    const matchesType = filterType === 'all' || notification.type === filterType;
-    const matchesRead = filterRead === 'all' || 
-                       (filterRead === 'read' && notification.is_read) ||
-                       (filterRead === 'unread' && !notification.is_read);
-    
-    return matchesType && matchesRead;
-  });
-
-  const handleMarkAsRead = (notificationId: string) => {
-    setNotifications(notifications.map(n => 
-      n.id === notificationId ? { ...n, is_read: true } : n
-    ));
-  };
-
-  const handleMarkAllAsRead = () => {
-    setNotifications(notifications.map(n => ({ ...n, is_read: true })));
-    toast({
-      title: "All Marked as Read",
-      description: "All notifications have been marked as read.",
+      return matchesType && matchesRead;
     });
+  }, [filterRead, filterType, notifications]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const hydrateRelated = async (rows: WorkNotification[]) => {
+      const actorIds = Array.from(new Set(rows.map((r) => r.actor_id).filter((v): v is string => typeof v === 'string')));
+
+      if (actorIds.length > 0) {
+        const { data } = await supabase
+          .from('profiles')
+          .select('id,full_name,avatar_url')
+          .in('id', actorIds);
+        if (data) {
+          setProfilesById((prev) => {
+            const next = { ...prev };
+            for (const p of data as ProfileLite[]) next[p.id] = p;
+            return next;
+          });
+        }
+      }
+    };
+
+    const fetchNotifications = async () => {
+      setLoading(true);
+      const { data, error } = await supabase
+        .from('work_notifications')
+        .select('id,user_id,actor_id,office_id,channel_id,message_id,type,title,body,action_url,metadata,is_read,created_at')
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      if (error) {
+        setNotifications([]);
+        setLoading(false);
+        return;
+      }
+
+      const rows = ((data || []) as unknown as WorkNotification[]).map((r) => ({
+        ...r,
+        type: normalizeNotificationType(r.type),
+        metadata: r.metadata ?? {},
+      }));
+
+      setNotifications(rows);
+      await hydrateRelated(rows);
+      setLoading(false);
+    };
+
+    fetchNotifications();
+
+    const realtime = supabase
+      .channel(`work_notifications:${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'work_notifications', filter: `user_id=eq.${user.id}` },
+        async (payload) => {
+          const row = payload.new as unknown as WorkNotification;
+          const normalized: WorkNotification = {
+            ...row,
+            type: normalizeNotificationType(row.type),
+            metadata: row.metadata ?? {},
+          };
+          setNotifications((prev) => [normalized, ...prev]);
+          await hydrateRelated([normalized]);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      realtime.unsubscribe();
+    };
+  }, [user?.id]);
+
+  const handleMarkAsRead = async (notificationId: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === notificationId ? { ...n, is_read: true } : n)));
+    await supabase
+      .from('work_notifications')
+      .update({ is_read: true, read_at: new Date().toISOString() })
+      .eq('id', notificationId);
   };
 
-  const handleDeleteNotification = (notificationId: string) => {
-    setNotifications(notifications.filter(n => n.id !== notificationId));
-    toast({
-      title: "Notification Deleted",
-      description: "The notification has been deleted.",
-    });
+  const handleMarkAllAsRead = async () => {
+    if (!user?.id) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    await supabase
+      .from('work_notifications')
+      .update({ is_read: true, read_at: new Date().toISOString() })
+      .eq('user_id', user.id)
+      .eq('is_read', false);
+    toast({ title: 'All marked as read' });
   };
 
-  const handleBulkDelete = () => {
-    setNotifications(notifications.filter(n => !selectedNotifications.includes(n.id)));
+  const handleDeleteNotification = async (notificationId: string) => {
+    setNotifications((prev) => prev.filter((n) => n.id !== notificationId));
+    setSelectedNotifications((prev) => prev.filter((id) => id !== notificationId));
+    await supabase.from('work_notifications').delete().eq('id', notificationId);
+  };
+
+  const submitOvertimeRequest = async (notification: WorkNotification) => {
+    const attendanceId =
+      typeof notification.metadata?.attendance_id === 'string' ? notification.metadata.attendance_id : null;
+
+    if (!attendanceId) {
+      toast({
+        title: 'Attendance record missing',
+        description: 'This reminder is not linked to an attendance record.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setOvertimeSubmittingFor(notification.id);
+    try {
+      const { error } = await (supabase as unknown as {
+        rpc: (fn: string, args: Record<string, unknown>) => Promise<{ error: Error | null }>;
+      }).rpc('submit_overtime_request', {
+        _attendance_id: attendanceId,
+        _reason: 'Working overtime',
+      });
+
+      if (error) throw error;
+
+      await handleMarkAsRead(notification.id);
+      toast({
+        title: 'OT request submitted',
+        description: 'OT request submitted to Team Lead/Supervisor.',
+      });
+    } catch (error) {
+      toast({
+        title: 'Overtime request failed',
+        description: error instanceof Error ? error.message : 'Failed to submit overtime request.',
+        variant: 'destructive',
+      });
+    } finally {
+      setOvertimeSubmittingFor(null);
+    }
+  };
+
+  const getNotificationTarget = (notification: WorkNotification) => {
+    if (notification.action_url) return notification.action_url;
+    if (
+      notification.type === 'attendance_checkout_reminder' ||
+      notification.type === 'attendance_auto_checkout' ||
+      notification.type === 'overtime_approved' ||
+      notification.type === 'overtime_declined' ||
+      notification.type === 'early_checkout_response'
+    ) {
+      return user?.role === 'admin' || user?.isTeamLead ? '/admin/attendance' : '/employee/attendance';
+    }
+    if (notification.type === 'overtime_request') {
+      return '/admin/attendance';
+    }
+    if (notification.type === 'early_checkout_request') {
+      return '/admin/attendance';
+    }
+    return user?.role === 'admin' || user?.isTeamLead ? '/admin/work' : '/employee/work';
+  };
+
+  const handleBulkDelete = async () => {
+    const ids = selectedNotifications;
+    if (ids.length === 0) return;
+    setNotifications((prev) => prev.filter((n) => !ids.includes(n.id)));
     setSelectedNotifications([]);
-    toast({
-      title: "Notifications Deleted",
-      description: `${selectedNotifications.length} notifications have been deleted.`,
-    });
+    await supabase.from('work_notifications').delete().in('id', ids);
+    toast({ title: 'Deleted notifications', description: `${ids.length} deleted.` });
   };
 
   const handleSelectAll = (checked: boolean) => {
@@ -227,8 +486,21 @@ export function Notifications() {
     }
   };
 
-  const NotificationCard = ({ notification }: { notification: Notification }) => (
-    <Card className={`border-l-4 ${getPriorityColor(notification.priority)} ${!notification.is_read ? 'shadow-sm' : ''}`}>
+  const openNotification = async (notification: WorkNotification) => {
+    if (!notification.is_read) await handleMarkAsRead(notification.id);
+    navigate(getNotificationTarget(notification));
+  };
+
+  const NotificationCard = ({ notification }: { notification: WorkNotification }) => {
+    const actor = notification.actor_id ? profilesById[notification.actor_id] : undefined;
+    const byline = [
+      actor?.full_name ? `From ${actor.full_name}` : null,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return (
+    <Card className={`border ${!notification.is_read ? 'shadow-sm' : ''}`}>
       <CardContent className="p-4">
         <div className="flex items-start gap-3">
           <Checkbox
@@ -245,14 +517,14 @@ export function Notifications() {
               {!notification.is_read && (
                 <div className="w-2 h-2 bg-blue-500 rounded-full" />
               )}
-              <Badge className={getTypeColor(notification.type)}>
-                {notification.type}
-              </Badge>
+              <Badge variant="secondary">{notificationTypeLabels[notification.type]}</Badge>
             </div>
             
             <p className="text-sm text-muted-foreground mb-2">
-              {notification.message}
+              {notification.body || 'New activity'}
             </p>
+
+            {byline ? <div className="text-xs text-muted-foreground mb-2">{byline}</div> : null}
             
             <div className="flex items-center justify-between">
               <span className="text-xs text-muted-foreground">
@@ -260,29 +532,37 @@ export function Notifications() {
               </span>
               
               <div className="flex items-center gap-2">
-                {notification.action_url && (
-                  <Button variant="outline" size="sm">
-                    {notification.action_text}
-                  </Button>
-                )}
-                
-                {!notification.is_read && (
-                  <Button 
-                    variant="ghost" 
-                    size="sm"
-                    onClick={() => handleMarkAsRead(notification.id)}
-                  >
+                {notification.type === 'attendance_checkout_reminder' ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={overtimeSubmittingFor === notification.id}
+                      onClick={() => submitOvertimeRequest(notification)}
+                    >
+                      <Timer className="h-3 w-3 mr-1" />
+                      I am working overtime
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => handleMarkAsRead(notification.id)}>
+                      Dismiss
+                    </Button>
+                  </>
+                ) : null}
+
+                <Button variant="outline" size="sm" onClick={() => openNotification(notification)}>
+                  <ArrowUpRight className="h-3 w-3 mr-1" />
+                  {notification.type === 'huddle_started' ? 'Join Jam' : notification.type === 'overtime_request' ? 'Review' : 'Open'}
+                </Button>
+
+                {!notification.is_read ? (
+                  <Button variant="ghost" size="sm" onClick={() => handleMarkAsRead(notification.id)}>
                     <Check className="h-3 w-3 mr-1" />
                     Mark Read
                   </Button>
-                )}
+                ) : null}
                 
-                <Button 
-                  variant="ghost" 
-                  size="sm"
-                  onClick={() => handleDeleteNotification(notification.id)}
-                >
-                  <X className="h-3 w-3" />
+                <Button variant="ghost" size="sm" onClick={() => handleDeleteNotification(notification.id)}>
+                  <Trash2 className="h-3 w-3" />
                 </Button>
               </div>
             </div>
@@ -291,10 +571,10 @@ export function Notifications() {
       </CardContent>
     </Card>
   );
+  };
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <h3 className="text-lg font-semibold">Notifications</h3>
@@ -321,7 +601,53 @@ export function Notifications() {
         </div>
       </div>
 
-      {/* Filters */}
+      {notificationPermission === 'default' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Desktop notifications</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+            <div className="text-sm text-muted-foreground">
+              Enable desktop popups for new messages and mentions.
+            </div>
+            <Button onClick={requestDesktopPermission}>Enable</Button>
+          </CardContent>
+        </Card>
+      ) : notificationPermission === 'denied' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Desktop notifications blocked</CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground">
+            Enable notifications for this site in your browser settings.
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {pushStatus !== 'unsupported' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Push notifications</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+            <div className="text-sm text-muted-foreground">
+              {pushConfigAvailable
+                ? 'Receive attendance and overtime alerts even when the app is in the background.'
+                : 'Push infrastructure is not configured yet for this environment.'}
+            </div>
+            {pushStatus === 'enabled' ? (
+              <Button variant="outline" onClick={disablePushNotifications} disabled={pushBusy}>
+                Disable Push
+              </Button>
+            ) : (
+              <Button onClick={enablePushNotifications} disabled={pushBusy || !pushConfigAvailable}>
+                Enable Push
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
       <div className="flex flex-col sm:flex-row gap-4">
         <div className="flex items-center gap-2">
           <Checkbox
@@ -331,24 +657,25 @@ export function Notifications() {
           <span className="text-sm">Select All</span>
         </div>
         
-        <Select value={filterType} onValueChange={setFilterType}>
+        <Select value={filterType} onValueChange={(value) => setFilterType(value as 'all' | WorkNotificationType)}>
           <SelectTrigger className="w-48">
             <SelectValue placeholder="Filter by type" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Types</SelectItem>
-            <SelectItem value="task">Tasks</SelectItem>
-            <SelectItem value="salary">Salary</SelectItem>
-            <SelectItem value="attendance">Attendance</SelectItem>
-            <SelectItem value="team">Team</SelectItem>
-            <SelectItem value="info">Info</SelectItem>
-            <SelectItem value="success">Success</SelectItem>
-            <SelectItem value="warning">Warning</SelectItem>
-            <SelectItem value="error">Error</SelectItem>
+            <SelectItem value="mention">Mentions</SelectItem>
+            <SelectItem value="message">Messages</SelectItem>
+            <SelectItem value="attendance_checkout_reminder">Checkout reminders</SelectItem>
+            <SelectItem value="attendance_auto_checkout">Auto checkout</SelectItem>
+            <SelectItem value="overtime_request">Overtime requests</SelectItem>
+            <SelectItem value="overtime_approved">Overtime approved</SelectItem>
+            <SelectItem value="overtime_declined">Overtime declined</SelectItem>
+            <SelectItem value="early_checkout_request">Early checkout requests</SelectItem>
+            <SelectItem value="early_checkout_response">Early checkout</SelectItem>
           </SelectContent>
         </Select>
         
-        <Select value={filterRead} onValueChange={setFilterRead}>
+        <Select value={filterRead} onValueChange={(value) => setFilterRead(value as 'all' | 'read' | 'unread')}>
           <SelectTrigger className="w-48">
             <SelectValue placeholder="Filter by status" />
           </SelectTrigger>
@@ -360,9 +687,15 @@ export function Notifications() {
         </Select>
       </div>
 
-      {/* Notifications List */}
       <div className="space-y-3">
-        {filteredNotifications.length > 0 ? (
+        {loading ? (
+          <Card>
+            <CardContent className="p-8 flex items-center justify-center gap-2 text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading notifications
+            </CardContent>
+          </Card>
+        ) : filteredNotifications.length > 0 ? (
           filteredNotifications.map(notification => (
             <NotificationCard key={notification.id} notification={notification} />
           ))
@@ -381,48 +714,6 @@ export function Notifications() {
           </Card>
         )}
       </div>
-
-      {/* Notification Settings */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Notification Preferences</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-medium">Email Notifications</p>
-                <p className="text-sm text-muted-foreground">Receive notifications via email</p>
-              </div>
-              <Checkbox defaultChecked />
-            </div>
-            
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-medium">Task Notifications</p>
-                <p className="text-sm text-muted-foreground">Get notified about task assignments and updates</p>
-              </div>
-              <Checkbox defaultChecked />
-            </div>
-            
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-medium">Salary Notifications</p>
-                <p className="text-sm text-muted-foreground">Receive salary and payslip notifications</p>
-              </div>
-              <Checkbox defaultChecked />
-            </div>
-            
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-medium">Team Updates</p>
-                <p className="text-sm text-muted-foreground">Stay updated with team activities</p>
-              </div>
-              <Checkbox />
-            </div>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 }
