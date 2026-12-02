@@ -55,6 +55,68 @@ docker run -p 3000:3000 --env-file ./server.env straton-ally-flow
 
 `VITE_SOCKET_URL` can be omitted when this same container serves the frontend. `server.env` must provide the Supabase URL, publishable key, Stripe key, and any other existing server settings; keep it outside the image and source control. The current Socket.IO server uses in-memory rooms, so run one Node instance until a shared adapter is configured. If the socket host is unavailable, stored messages continue through Supabase Realtime; typing indicators disappear until it reconnects.
 
+## Mail
+
+Everyone can connect their own mailboxes under **Mail** in the left rail: Hostinger, GoDaddy Professional Email, Gmail, or any other IMAP/SMTP server. Each person can add up to ten. Mail shows every inbox together or one mailbox at a time, with folders (Inbox, Drafts, Sent, Archive, Spam, Trash and their own), unread counts, search, threads, attachments, compose, reply, reply all, forward, drafts that save themselves, read/unread, stars, move and delete. New mail and counts refresh every 30 seconds while Mail is open; nothing needs a reload. Mail is personal: nobody else in Flow, admins included, can see another person's mailboxes.
+
+### Providers
+
+| Provider | Incoming (IMAP) | Outgoing (SMTP) | Sign-in |
+|---|---|---|---|
+| Hostinger | `imap.hostinger.com` 993 SSL | `smtp.hostinger.com` 465 SSL | Mailbox password from hPanel |
+| GoDaddy Professional Email | `imap.secureserver.net` 993 SSL | `smtpout.secureserver.net` 465 SSL | Mailbox password |
+| Gmail | `imap.gmail.com` 993 SSL | `smtp.gmail.com` 465 SSL | 16-character app password |
+| Other | typed in (993/143) | typed in (465/587/25/2525) | Password; SSL/TLS or STARTTLS only |
+
+The presets come from each provider's own help pages (checked 2 December 2026) and live in `server/mail/providers.js`.
+
+- **Gmail** needs an app password: the person turns on 2-Step Verification and creates one at myaccount.google.com/apppasswords. Google Workspace admins can switch app passwords off for their domain. "Sign in with Google" (OAuth) is not built: it needs a Google Cloud OAuth client created by us, and the full-mail scope (`https://mail.google.com/`) is a restricted scope, so a public app needs Google's verification and a yearly security assessment. An internal Workspace app, or a test app with fewer than 100 named users, avoids that. The tables already have an `auth_type` column for it.
+- **GoDaddy** sells two mail products. Professional Email works with its password. Microsoft 365 from GoDaddy does not: Exchange Online stopped accepting passwords over IMAP in 2022, so it needs Microsoft sign-in (an Entra app registration). The setup form says so instead of failing.
+- Flow copies sent mail into Sent itself, except for Gmail, which does that on its own.
+
+### Security
+
+- Passwords are tested against both servers before anything is saved, then sealed with AES-256-GCM under `MAIL_ENCRYPTION_KEY` and stored in `mail_account_secrets`, which no browser role can read or write. They are never sent back to the browser and never logged; mail server replies are turned into short messages that don't repeat them.
+- Every mail call goes through the Node server, which checks the Supabase token, that the person is an active member, and that the mailbox is theirs. `mail_accounts` has row-level security; the browser can read only its own rows and cannot write any.
+- Server names typed under Other are resolved on the server and refused if any address is local or private (localhost, 10/8, 172.16/12, 192.168/16, 169.254/16 including cloud metadata, IPv6 private ranges). The connection then goes to the checked address, so DNS rebinding cannot redirect it. Only the usual mail ports are allowed, and TLS certificates are always checked.
+- Email HTML is cleaned with DOMPurify and shown in a sandboxed frame without scripts, under a Content-Security-Policy that blocks everything except pictures inside the message. Pictures from the web stay hidden until the person clicks Show pictures. Attachments are always downloaded, never opened inside Flow.
+- Setup attempts are limited to 10 per 10 minutes per person, sending to 60 messages per 10 minutes.
+
+### Environment
+
+Set these on the Node host (not in frontend build variables):
+
+```text
+MAIL_ENCRYPTION_KEY=<32 random bytes, base64 or hex>
+SUPABASE_SERVICE_ROLE_KEY=<already used by the drive and Jams>
+```
+
+Make the key once with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and keep it in the host's secret settings. Losing it means everyone has to sign in to their mailboxes again; leaking it, together with a database copy, exposes the passwords. To change it, move the old value to `MAIL_ENCRYPTION_KEY_PREVIOUS` and set a new `MAIL_ENCRYPTION_KEY`; saved passwords stay readable. Without the key, Mail answers "not set up" and the rest of Flow works as before.
+
+`MAIL_ALLOW_PRIVATE_HOSTS=true` lets Other accounts use local addresses and unencrypted connections, for a test mail server on a developer's PC. It is ignored when `NODE_ENV=production`. Never set it on a public server.
+
+### Deploy order
+
+1. Set `MAIL_ENCRYPTION_KEY` (and `SUPABASE_SERVICE_ROLE_KEY` if it isn't set yet) on the Node host.
+2. Apply `supabase/migrations/20261203000003_mail_accounts.sql`.
+3. Deploy the Node server (`npm ci` installs `imapflow` and `nodemailer`).
+4. Deploy the frontend.
+
+The Node host needs outbound access to mail ports 993, 143, 465, 587 and 25. Each open mailbox keeps one IMAP connection for up to three minutes after use, in memory, so run one Node instance as for chat.
+
+### Testing locally
+
+Server tests: `node --test server/mail/mail.test.js`. With a throwaway GreenMail server they also run end to end against real IMAP and SMTP:
+
+```sh
+docker run -d --rm --name flow-mail-test -p 127.0.0.1:3025:3025 -p 127.0.0.1:3143:3143 \
+  -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=alice:alice-pass@flow.test,bob:bob-pass@flow.test -Dgreenmail.users.login=email" \
+  greenmail/standalone:2.1.2
+MAIL_TEST_SERVER=127.0.0.1 node --test server/mail/mail.test.js
+```
+
+The tests use an in-memory account store and never touch Supabase. Frontend tests: `npx vitest run src/features/mail`. `.env.local` points at the production project, so don't add real mailboxes from a local run; use a throwaway Supabase and `MAIL_ALLOW_PRIVATE_HOSTS=true` with GreenMail instead.
+
 ## Project info
 
 **URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
