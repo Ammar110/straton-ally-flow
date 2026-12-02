@@ -1,10 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { ActivityIcon } from './ActivityIcon';
 import { Bookmark, ChevronDown, Compass, Hash, Lock, Plus, Search, SquarePen, UserX } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
-import { useDirectory, useMyChannels } from '../api';
+import { useDirectory, useMyChannels, useOpenDm } from '../api';
 import { activityLabel, activityPriority } from '../activity-format';
 import { useChatActivities, type ChatActivity } from '../useChatSocket';
 import { channelLabel, isReadOnlyDm } from '../format';
@@ -42,7 +44,8 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
     return {
       starred: listed.filter((c) => c.starred).sort(byName),
       rooms: listed.filter((c) => !c.starred && c.kind !== 'dm').sort(byName),
-      dms: listed.filter((c) => !c.starred && c.kind === 'dm').sort(byRecent),
+      // Yourself is shown on its own, first.
+      dms: listed.filter((c) => !c.starred && c.kind === 'dm' && (c.dm_user_ids ?? []).length > 0).sort(byRecent),
     };
   }, [channels]);
 
@@ -53,11 +56,25 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
     isAdmin || !isReadOnlyDm(channel, byId, user?.id)
   ), [dms, isAdmin, byId, user?.id]);
   const displayedDms = showAllDms ? visibleDms : visibleDms.slice(0, 8);
+  // The conversation with yourself is always first, even before it exists.
+  const selfDm = channels.find((c) => c.kind === 'dm' && (c.dm_user_ids ?? []).length === 0);
+  const openDm = useOpenDm();
+  const navigate = useNavigate();
+  const me = user ? byId.get(user.id) : undefined;
+  const openSelf = async () => {
+    try {
+      const id = await openDm.mutateAsync([]);
+      onNavigate?.();
+      navigate(`/chat/${id}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not open your notes');
+    }
+  };
 
   // The sidebar lives in the shell, outside the /chat/:channelId route.
   const activeId = pathname.split('/')[2];
 
-  const section = (id: string, label: string, items: ChannelSummary[], action?: ReactNode, footer?: ReactNode) => (
+  const section = (id: string, label: string, items: ChannelSummary[], action?: ReactNode, footer?: ReactNode, first?: ReactNode) => (
     <div className="mt-4 min-w-0">
       <div className="group flex h-7 min-w-0 items-center px-2">
         <button
@@ -73,6 +90,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
       </div>
       {!collapsed[id] ? (
         <ul className="space-y-px">
+          {first ? <li className="group/row relative">{first}</li> : null}
           {items.map((channel) => (
             <li key={channel.id} className="group/row relative">
               <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} activity={activityByChannel.get(channel.id)} inactive={isAdmin && isReadOnlyDm(channel, byId, user?.id)} onNavigate={onNavigate} />
@@ -166,6 +184,23 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
                 {showAllDms ? 'Show fewer' : `Load more (${visibleDms.length - 8})`}
               </button>
             ) : null,
+            selfDm?.starred ? null : selfDm ? (
+              <>
+                <ChannelRow channel={selfDm} active={selfDm.id === activeId} label={channelLabel(selfDm, byId, user?.id)} activity={undefined} onNavigate={onNavigate} />
+                <ChatRowMenu channel={selfDm} label={channelLabel(selfDm, byId, user?.id)} active={selfDm.id === activeId} />
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void openSelf()}
+                disabled={openDm.isPending}
+                title="Notes, drafts and files only you can see"
+                className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 disabled:opacity-60"
+              >
+                <PersonAvatar tinted person={me} className="h-5 w-5 rounded" />
+                <span className="truncate">{me?.full_name ?? 'You'} <span className="text-muted-foreground">(you)</span></span>
+              </button>
+            ),
           )}
           {visibleDms.length === 0 && !collapsed.dms ? (
             <button
@@ -203,7 +238,8 @@ function ChannelRow({
   const otherIds = (channel.dm_user_ids ?? []).filter((id) => id !== user?.id);
   const person = channel.kind === 'dm' && otherIds.length === 1 && !inactive ? otherIds[0] : null;
   const inJam = useInJam(person);
-  const activityText = activity ? `${activity.parentId ? 'Thread · ' : ''}${activityLabel(activity, byId)}${activity.kind === 'typing' ? '…' : ''}` : null;
+  const activityText = activity ? `${activity.parentId ? 'In a thread: ' : ''}${activityLabel(activity, byId)}` : null;
+  const self = channel.kind === 'dm' && otherIds.length === 0;
 
   return (
     <Link
@@ -221,8 +257,8 @@ function ChannelRow({
       )}
     >
       {channel.kind === 'dm' ? (
-        otherIds.length === 1 ? (
-          <PersonAvatar tinted person={byId.get(otherIds[0])} className="h-5 w-5 rounded" presence={!inactive} />
+        otherIds.length === 1 || self ? (
+          <PersonAvatar tinted person={byId.get(self ? user?.id ?? '' : otherIds[0])} className="h-5 w-5 rounded" presence={!inactive && !self} />
         ) : (
           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-sidebar-accent text-[11px] font-medium tabular-nums text-muted-foreground" aria-hidden="true">
             {otherIds.length}
@@ -234,8 +270,7 @@ function ChannelRow({
         <Hash className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
       <span className="min-w-0 flex-1 overflow-hidden">
-        <span className={cn('flex min-w-0 items-center gap-1.5', unread && 'font-semibold text-foreground')}><InJamMark userId={person} /><span className="truncate">{label}</span>{person ? <StatusEmoji userId={person} className="text-[12px]" /> : null}</span>
-        {activityText ? <span className="flex items-center gap-1 truncate text-[11px] text-primary"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse" /><span className="truncate">{activityText}</span></span> : null}
+        <span className={cn('flex min-w-0 items-center gap-1.5', unread && 'font-semibold text-foreground')}><InJamMark userId={person} /><span className="truncate">{label}</span>{person ? <StatusEmoji userId={person} className="text-[12px]" /> : null}{activity ? <ActivityIcon kind={activity.kind} className="ml-0.5" /> : null}</span>
       </span>
       {inactive ? <UserX className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" /> : null}
       {channel.mention_count > 0 && !active ? (

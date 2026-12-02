@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, Hash, Lock, Search, Users } from 'lucide-react';
+import { Building2, Check, Hash, Lock, Minus, Search, Trash2, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -13,6 +13,7 @@ import {
   useAddMembers,
   useBrowseChannels,
   useCreateChannel,
+  useDeleteChannel,
   useDirectory,
   useJoinChannel,
   useMessageSearch,
@@ -45,23 +46,47 @@ export function PeoplePicker({
 }) {
   const { people, byId } = useDirectory();
   const [q, setQ] = useState('');
-  const filtered = useMemo(() => {
+  const [department, setDepartment] = useState<string | null>(null);
+  const available = useMemo(() => people.filter((p) => !exclude.includes(p.user_id)), [people, exclude]);
+  // Departments of the people who can still be added, with how many of them there are.
+  const departments = useMemo(() => {
+    const all = new Map<string, { id: string; name: string; count: number }>();
+    for (const person of available) {
+      if (!person.department_id || !person.department) continue;
+      const entry = all.get(person.department_id) ?? { id: person.department_id, name: person.department, count: 0 };
+      entry.count += 1;
+      all.set(person.department_id, entry);
+    }
+    return [...all.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [available]);
+  const matching = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return people
-      .filter((p) => !exclude.includes(p.user_id))
-      .filter((p) => !needle || p.full_name.toLowerCase().includes(needle) || p.email.toLowerCase().includes(needle))
-      .slice(0, 50);
-  }, [people, q, exclude]);
+    return available
+      .filter((p) => !department || p.department_id === department)
+      .filter((p) => !needle || p.full_name.toLowerCase().includes(needle) || p.email.toLowerCase().includes(needle) || p.department?.toLowerCase().includes(needle));
+  }, [available, q, department]);
+  const shown = matching.slice(0, 100);
+  const room = max ? Math.max(0, max - selected.length) : Infinity;
+  const unpicked = matching.filter((p) => !selected.includes(p.user_id));
+  const allPicked = matching.length > 0 && unpicked.length === 0;
+  const departmentName = departments.find((d) => d.id === department)?.name;
 
   const toggle = (id: string) => {
     if (selected.includes(id)) onChange(selected.filter((s) => s !== id));
     else if (!max || selected.length < max) onChange([...selected, id]);
   };
+  const toggleAll = () => {
+    if (allPicked) {
+      const ids = new Set(matching.map((p) => p.user_id));
+      onChange(selected.filter((id) => !ids.has(id)));
+    } else onChange([...selected, ...unpicked.slice(0, room).map((p) => p.user_id)]);
+  };
 
   return (
     <div className="space-y-2">
       {selected.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex max-h-24 flex-wrap items-center gap-1 overflow-y-auto">
+          <span className="mr-1 text-[12px] font-medium text-muted-foreground">{selected.length} selected</span>
           {selected.map((id) => (
             <button
               key={id}
@@ -73,38 +98,88 @@ export function PeoplePicker({
               {byId.get(id)?.full_name ?? 'Unknown'} ×
             </button>
           ))}
+          <button type="button" onClick={() => onChange([])} className="px-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
+            Clear
+          </button>
         </div>
       ) : null}
       <div className="relative">
         <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people" className="h-9 pl-8" aria-label="Search people" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search people or departments" className="h-9 pl-8" aria-label="Search people" />
       </div>
-      <div className="max-h-64 overflow-y-auto rounded-md border border-border">
-        {filtered.length === 0 ? (
-          <p className="p-3 text-[13px] text-muted-foreground">No one matches.</p>
-        ) : (
-          filtered.map((person) => {
-            const active = selected.includes(person.user_id);
-            return (
-              <button
-                key={person.user_id}
-                type="button"
-                onClick={() => toggle(person.user_id)}
-                aria-pressed={active}
-                className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-muted/60"
-              >
-                <PersonAvatar tinted person={person} className="h-6 w-6 rounded" presence />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-[13px] font-medium"><InJamMark userId={person.user_id} /><span className="truncate">{person.full_name}</span></span>
-                  <span className="block truncate text-[11px] text-muted-foreground">{person.designation ?? person.email}</span>
-                </span>
-                {active ? <Check className="h-4 w-4 text-primary" aria-hidden /> : null}
-              </button>
-            );
-          })
-        )}
+      {departments.length > 0 ? (
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:thin]" role="radiogroup" aria-label="Department">
+          {[{ id: null as string | null, name: 'Everyone', count: available.length }, ...departments].map((d) => (
+            <button
+              key={d.id ?? 'all'}
+              type="button"
+              role="radio"
+              aria-checked={department === d.id}
+              onClick={() => setDepartment(d.id)}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors',
+                department === d.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground',
+              )}
+            >
+              {d.id ? <Building2 className="h-3 w-3" aria-hidden /> : <Users className="h-3 w-3" aria-hidden />}
+              {d.name}
+              <span className={cn('tabular-nums', department === d.id ? 'text-primary-foreground/75' : 'text-muted-foreground/70')}>{d.count}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="overflow-hidden rounded-md border border-border">
+        {matching.length > 0 && (!max || max > 1) ? (
+          <button
+            type="button"
+            onClick={toggleAll}
+            disabled={!allPicked && room === 0}
+            className="flex w-full items-center gap-2.5 border-b border-border bg-muted/40 px-2.5 py-2 text-left text-[13px] font-medium hover:bg-muted disabled:opacity-50"
+          >
+            <Tick on={allPicked} partial={!allPicked && matching.length !== unpicked.length} />
+            {allPicked
+              ? `Unselect ${departmentName ? `everyone in ${departmentName}` : 'all shown'}`
+              : `Select ${departmentName ? `everyone in ${departmentName}` : q.trim() ? 'everyone shown' : 'everyone'} (${Math.min(unpicked.length, room)})`}
+          </button>
+        ) : null}
+        <div className="max-h-64 overflow-y-auto">
+          {shown.length === 0 ? (
+            <p className="p-3 text-[13px] text-muted-foreground">No one matches.</p>
+          ) : (
+            shown.map((person) => {
+              const active = selected.includes(person.user_id);
+              return (
+                <button
+                  key={person.user_id}
+                  type="button"
+                  onClick={() => toggle(person.user_id)}
+                  aria-pressed={active}
+                  disabled={!active && room === 0}
+                  className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-muted/60 disabled:opacity-50"
+                >
+                  <Tick on={active} />
+                  <PersonAvatar tinted person={person} className="h-6 w-6 rounded" presence />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5 text-[13px] font-medium"><InJamMark userId={person.user_id} /><span className="truncate">{person.full_name}</span></span>
+                    <span className="block truncate text-[11px] text-muted-foreground">{[person.designation, person.department].filter(Boolean).join(' · ') || person.email}</span>
+                  </span>
+                </button>
+              );
+            })
+          )}
+          {matching.length > shown.length ? <p className="px-2.5 py-2 text-[12px] text-muted-foreground">{matching.length - shown.length} more. Search to narrow it down, or select everyone above.</p> : null}
+        </div>
       </div>
     </div>
+  );
+}
+
+/** A checkbox look, for rows that are buttons. */
+function Tick({ on, partial }: { on: boolean; partial?: boolean }) {
+  return (
+    <span aria-hidden className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors', on || partial ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background')}>
+      {on ? <Check className="h-3 w-3" strokeWidth={3} /> : partial ? <Minus className="h-3 w-3" strokeWidth={3} /> : null}
+    </span>
   );
 }
 
@@ -293,6 +368,75 @@ export function RenameChannelDialog({
   );
 }
 
+// ---------------------------------------------------------------- delete channel
+
+export function DeleteChannelDialog({
+  channelId,
+  name,
+  open,
+  onOpenChange,
+  onDeleted,
+}: {
+  channelId: string;
+  name: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const remove = useDeleteChannel(() => onDeleted());
+  const [typed, setTyped] = useState('');
+  useEffect(() => {
+    if (open) setTyped('');
+  }, [open]);
+  const confirmed = typed.trim().replace(/^#/, '').toLowerCase() === name.toLowerCase();
+
+  const submit = async () => {
+    if (!confirmed || remove.isPending) return;
+    try {
+      await remove.mutateAsync(channelId);
+      toast.success(`#${name} was deleted`);
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(errorText(error));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[440px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><Trash2 className="h-4 w-4 text-destructive" /> Delete #{name}?</DialogTitle>
+          <DialogDescription>
+            The channel disappears for everyone, with all its messages, threads, files, pins and tabs. This can't be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="delete-channel-name">
+              Type <span className="font-semibold">{name}</span> to confirm
+            </Label>
+            <Input id="delete-channel-name" autoFocus autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={name} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="destructive" disabled={!confirmed || remove.isPending}>
+              {remove.isPending ? 'Deleting…' : 'Delete channel'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ---------------------------------------------------------------- browse
 
 export function BrowseChannelsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -386,15 +530,15 @@ export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       <DialogContent className="sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle>New message</DialogTitle>
-          <DialogDescription>Start a direct conversation with up to 8 people.</DialogDescription>
+          <DialogDescription>Start a direct conversation with up to 8 people, or choose nobody to message yourself.</DialogDescription>
         </DialogHeader>
         <PeoplePicker selected={selected} onChange={setSelected} exclude={user ? [user.id] : []} max={8} />
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button disabled={selected.length === 0 || openDm.isPending} onClick={() => void submit()}>
-            Open conversation
+          <Button disabled={openDm.isPending} onClick={() => void submit()}>
+            {selected.length === 0 ? 'Message yourself' : 'Open conversation'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -422,7 +566,7 @@ export function AddMembersDialog({
       <DialogContent className="sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle>Add people</DialogTitle>
-          <DialogDescription>They will see the channel's full history.</DialogDescription>
+          <DialogDescription>Pick people one by one, or a whole department at once. They will see the channel's full history.</DialogDescription>
         </DialogHeader>
         <PeoplePicker selected={selected} onChange={setSelected} exclude={existing} />
         <DialogFooter>
@@ -442,7 +586,7 @@ export function AddMembersDialog({
               }
             }}
           >
-            Add
+            {selected.length > 1 ? `Add ${selected.length} people` : 'Add'}
           </Button>
         </DialogFooter>
       </DialogContent>

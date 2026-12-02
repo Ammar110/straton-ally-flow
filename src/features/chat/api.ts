@@ -332,6 +332,68 @@ async function askAssistant(messageId: string) {
   }
 }
 
+/**
+ * Posts a message whose files are already stored, and puts it in the conversation.
+ * If the files can't be added, the message is taken back so trying again doesn't post it twice.
+ */
+export async function postMessage(
+  queryClient: QueryClient,
+  input: { channelId: string; userId: string; body: string; mentions: string[]; parentId?: string | null; metadata?: Record<string, unknown> },
+  files: { path: string; name: string; type: string; size: number }[],
+): Promise<ChatMessage> {
+  let inserted: ChatMessage | null = null;
+  try {
+    inserted = unwrap<ChatMessage>(
+      await db.from('messages').insert({
+        channel_id: input.channelId,
+        user_id: input.userId,
+        body: input.body,
+        mentions: input.mentions,
+        parent_id: input.parentId ?? null,
+        metadata: { ...(input.metadata ?? {}), ...(files.length > 0 ? { attachment_count: files.length } : {}) },
+      }).select(MESSAGE_COLUMNS).single(),
+    );
+    if (files.length > 0) {
+      const attachments = unwrap<ChatMessage['message_attachments']>(
+        await db.from('message_attachments').insert(files.map((file) => ({
+          message_id: inserted!.id,
+          channel_id: input.channelId,
+          uploader_id: input.userId,
+          storage_path: file.path,
+          file_name: file.name,
+          mime_type: file.type || null,
+          size_bytes: file.size,
+        }))).select('id, file_name, mime_type, size_bytes, storage_path'),
+      );
+      inserted.message_attachments = attachments ?? [];
+    }
+  } catch (error) {
+    if (inserted) await db.from('messages').update({ deleted_at: new Date().toISOString() }).eq('id', inserted.id);
+    throw error;
+  }
+  upsertMessageInCache(queryClient, inserted);
+  if (ASSISTANT_MENTION.test(inserted.body)) void askAssistant(inserted.id);
+  if (inserted.parent_id) {
+    const { data } = await db.from('messages').select('reply_count, last_reply_at').eq('id', inserted.parent_id).maybeSingle();
+    if (data) patchMessageInCache(queryClient, inserted.channel_id, inserted.parent_id, (m) => ({ ...m, ...data }));
+  }
+  return inserted;
+}
+
+/** onDeleted runs before the channel leaves the list: while it is in the list, the others can still be told. */
+export function useDeleteChannel(onDeleted?: (channelId: string) => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (channelId: string) => unwrap(await db.rpc('delete_channel', { _channel_id: channelId })),
+    onSuccess: (_data, channelId) => {
+      onDeleted?.(channelId);
+      queryClient.setQueryData<ChannelSummary[]>(chatKeys.channels(), (all) => all?.filter((c) => c.id !== channelId));
+      void queryClient.invalidateQueries({ queryKey: chatKeys.channels() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.browse() });
+    },
+  });
+}
+
 export function useSendMessage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();

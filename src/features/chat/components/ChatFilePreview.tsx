@@ -6,21 +6,24 @@ import type { AttachmentLink } from '@/features/drive/attachments';
 import { useFileLink } from '../api';
 import type { Attachment } from '../types';
 import { formatBytes } from '../format';
+import { DocxPreview } from './DocxPreview';
+import { SheetPreview, csvSheet, xlsxSheets, type Sheet } from './SheetPreview';
 
 const TEXT_LIMIT = 512 * 1024;
-const DOCX_LIMIT = 15 * 1024 * 1024;
+const OFFICE_LIMIT = 25 * 1024 * 1024;
 const TEXT_EXTENSIONS = /\.(txt|md|csv|log|json|xml|yaml|yml|ts|tsx|js|jsx|css|html|sql)$/i;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 
 export type PreviewableFile = Pick<Attachment, 'file_name' | 'mime_type' | 'size_bytes' | 'storage_path'>;
 type UseLink = (path: string) => { data?: AttachmentLink | null; isLoading: boolean; error: unknown };
 
-export type PreviewKind = 'image' | 'pdf' | 'docx' | 'video' | 'audio' | 'text' | 'other';
+export type PreviewKind = 'image' | 'pdf' | 'docx' | 'sheet' | 'video' | 'audio' | 'text' | 'other';
 
 export function previewKind(file: PreviewableFile): PreviewKind {
   const mime = file.mime_type?.toLowerCase() ?? '';
   const name = file.file_name;
   if (/\.docx$/i.test(name) || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
+  if (/\.(xlsx|xlsm|csv|tsv)$/i.test(name) || mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' || mime === 'text/csv') return 'sheet';
   if (mime === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf';
   // SVG can carry scripts and is never shown.
   if (mime === 'image/svg+xml' || /\.svg$/i.test(name)) return 'other';
@@ -200,6 +203,8 @@ function Viewer({ file, author, caption, useLink, position, onClose }: { file: P
           </div>
         ) : kind === 'docx' ? (
           <DocxView url={link.url} file={file} />
+        ) : kind === 'sheet' ? (
+          <SheetView url={link.url} file={file} />
         ) : kind === 'text' ? (
           <TextView url={link.url} file={file} />
         ) : (
@@ -306,48 +311,54 @@ function ImageView({ url, name, zoom, onZoom, onToggle, onBroken, onClose }: { u
   );
 }
 
-function DocxView({ url, file }: { url: string; file: PreviewableFile }) {
-  const [html, setHtml] = useState<string | null>(null);
+/** The whole file, up to a size a browser can lay out comfortably. */
+function useFileBytes(url: string, size: number | null | undefined) {
+  const [data, setData] = useState<ArrayBuffer | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    setHtml(null);
+    setData(null);
     setProblem(null);
     void (async () => {
       try {
-        if ((file.size_bytes ?? 0) > DOCX_LIMIT) throw new Error('This document is too large to preview. Download it to open it.');
+        if ((size ?? 0) > OFFICE_LIMIT) throw new Error('This file is too large to preview. Download it to open it.');
         const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) throw new Error('Could not load the document.');
+        if (!response.ok) throw new Error('Could not load the file.');
         const buffer = await response.arrayBuffer();
-        if (buffer.byteLength > DOCX_LIMIT) throw new Error('This document is too large to preview.');
-        const [{ default: mammoth }, { default: DOMPurify }] = await Promise.all([import('mammoth/mammoth.browser'), import('dompurify')]);
-        const converted = await mammoth.convertToHtml({ arrayBuffer: buffer });
-        const clean = DOMPurify.sanitize(converted.value, { FORBID_TAGS: ['style', 'form', 'input', 'iframe'], FORBID_ATTR: ['style'] });
-        if (!controller.signal.aborted) setHtml(clean);
+        if (buffer.byteLength > OFFICE_LIMIT) throw new Error('This file is too large to preview. Download it to open it.');
+        if (!controller.signal.aborted) setData(buffer);
       } catch (cause) {
         if (!controller.signal.aborted) setProblem(cause instanceof Error ? cause.message : 'Preview unavailable.');
       }
     })();
     return () => controller.abort();
-  }, [url, file.size_bytes]);
+  }, [url, size]);
+  return { data, problem, setProblem };
+}
+
+function DocxView({ url, file }: { url: string; file: PreviewableFile }) {
+  const { data, problem, setProblem } = useFileBytes(url, file.size_bytes);
   if (problem) return <Problem file={file}>{problem}</Problem>;
-  if (html === null) return <Loading>Loading document…</Loading>;
-  return (
-    <div className="min-h-0 flex-1 overflow-auto px-4 py-6">
-      {/* A sheet of paper, the same in light and dark: that is how the document was written. */}
-      <article
-        className="docx-page"
-        // Links in a document open beside Flow, never instead of it.
-        onClick={(e) => {
-          const anchor = (e.target as HTMLElement).closest('a');
-          if (!anchor?.getAttribute('href') || anchor.getAttribute('href')!.startsWith('#')) return;
-          e.preventDefault();
-          if (/^(https?:|mailto:)/i.test(anchor.href)) window.open(anchor.href, '_blank', 'noopener,noreferrer');
-        }}
-        dangerouslySetInnerHTML={{ __html: html || '<p>This document has no text.</p>' }}
-      />
-    </div>
-  );
+  if (!data) return <Loading>Loading document…</Loading>;
+  return <DocxPreview data={data} name={file.file_name} onProblem={setProblem} />;
+}
+
+function SheetView({ url, file }: { url: string; file: PreviewableFile }) {
+  const { data, problem, setProblem } = useFileBytes(url, file.size_bytes);
+  const [sheets, setSheets] = useState<Sheet[] | null>(null);
+  useEffect(() => {
+    if (!data) return;
+    let cancelled = false;
+    setSheets(null);
+    const csv = /\.(csv|tsv)$/i.test(file.file_name) || /csv|tab-separated/i.test(file.mime_type ?? '');
+    (csv ? Promise.resolve([csvSheet(new TextDecoder().decode(data), file.file_name)]) : xlsxSheets(data))
+      .then((result) => { if (!cancelled) setSheets(result); })
+      .catch((cause) => { if (!cancelled) setProblem(cause instanceof Error ? `This spreadsheet could not be shown (${cause.message}). Download it to open it.` : 'Preview unavailable.'); });
+    return () => { cancelled = true; };
+  }, [data, file.file_name, file.mime_type, setProblem]);
+  if (problem) return <Problem file={file}>{problem}</Problem>;
+  if (!sheets) return <Loading>Loading spreadsheet…</Loading>;
+  return <SheetPreview sheets={sheets} />;
 }
 
 function TextView({ url, file }: { url: string; file: PreviewableFile }) {

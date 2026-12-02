@@ -159,6 +159,22 @@ export function attachChatSocket(httpServer, { authenticate, authorize, verifyMe
       }
     });
 
+    // An admin deleted a channel: those who have it open are told, and the server checks it is really gone.
+    socket.on('chat:channel:removed', async (payload) => {
+      const room = parseRoom({ channelId: payload?.channelId, parentId: null });
+      if (!room || !rooms.has(room.key)) return;
+      if (Date.now() - lastMessageSignalAt < 200) return;
+      lastMessageSignalAt = Date.now();
+      try {
+        const access = await authorize(actor, room.channelId, null);
+        if (access?.canRead) return;
+      } catch {
+        return;
+      }
+      socket.to(room.key).emit('chat:channel:removed', { channelId: room.channelId });
+      leaveRoom(room);
+    });
+
     const recheckTimer = setInterval(async () => {
       for (const room of rooms.values()) {
         try {
