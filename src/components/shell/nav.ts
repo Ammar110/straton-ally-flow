@@ -5,14 +5,19 @@ import {
   CalendarOff,
   Clock,
   FileClock,
+  FileSpreadsheet,
+  FileText,
   HardDrive,
   Home,
+  History,
   KanbanSquare,
   LayoutDashboard,
   Mail,
   MessagesSquare,
   Settings,
   ShieldCheck,
+  Share2,
+  Trash2,
   Users,
   Wallet,
   WalletCards,
@@ -29,6 +34,8 @@ export interface NavItem {
   permission?: Permission;
   /** Paths that make this item active (prefix match). Defaults to [href]. */
   matchPrefixes: string[];
+  /** Only the paths themselves, not what is below them. */
+  exact?: boolean;
 }
 
 export interface NavSection {
@@ -102,6 +109,7 @@ export function getRailItems(user: AuthUser): NavItem[] {
       matchPrefixes: ['/admin/attendance', '/employee/attendance'],
     },
     { id: 'drive', label: 'Drive', href: '/drive', icon: HardDrive, permission: 'drive.use', matchPrefixes: ['/drive'] },
+    { id: 'office', label: 'Office', href: '/office', icon: FileText, permission: 'office.use', matchPrefixes: ['/office'] },
     {
       id: 'people',
       label: 'People',
@@ -131,7 +139,26 @@ export function getRailItems(user: AuthUser): NavItem[] {
 }
 
 export function matchesPath(item: NavItem, pathname: string): boolean {
-  return item.matchPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return item.matchPrefixes.some((prefix) => pathname === prefix || (!item.exact && pathname.startsWith(`${prefix}/`)));
+}
+
+/** An open Doc or Sheet: the editor gets the whole width, no section sidebar. */
+export const isOfficeEditorPath = (pathname: string) => /^\/office\/(docs|sheets)\/[^/]+/.test(pathname);
+
+function officeSections(): NavSection[] {
+  return [
+    {
+      id: 'office',
+      label: 'Office',
+      items: [
+        { id: 'office-recent', label: 'Recent', href: '/office', icon: History, permission: 'office.use', matchPrefixes: ['/office'], exact: true },
+        { id: 'office-docs', label: 'Docs', href: '/office/docs', icon: FileText, permission: 'office.use', matchPrefixes: ['/office/docs'] },
+        { id: 'office-sheets', label: 'Sheets', href: '/office/sheets', icon: FileSpreadsheet, permission: 'office.use', matchPrefixes: ['/office/sheets'] },
+        { id: 'office-shared', label: 'Shared with me', href: '/office/shared', icon: Share2, permission: 'office.use', matchPrefixes: ['/office/shared'] },
+        { id: 'office-trash', label: 'Trash', href: '/office/trash', icon: Trash2, permission: 'office.use', matchPrefixes: ['/office/trash'] },
+      ],
+    },
+  ];
 }
 
 export function getActiveRailItem(user: AuthUser, pathname: string): NavItem | undefined {
@@ -259,6 +286,9 @@ export function getSidebarSections(user: AuthUser, pathname: string): NavSection
       break;
     case 'drive':
       sections = [{ id: 'drives', label: 'Drives', items: [], placeholder: 'Loading drives…' }];
+      break;
+    case 'office':
+      sections = isOfficeEditorPath(pathname) ? [] : officeSections();
       break;
     case 'flowmath':
     case 'flowpay':

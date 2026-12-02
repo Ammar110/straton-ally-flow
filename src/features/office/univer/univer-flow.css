@@ -1,0 +1,19 @@
+/*
+ * Univer inside Flow: Inter for the editor chrome (not the document text), and
+ * Flow's surfaces around the canvas so the editor sits in the page like chat and mail.
+ */
+.univer-flow {
+  --univer-font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: var(--univer-font-family);
+  background: hsl(var(--background));
+}
+
+.univer-flow .univer-theme,
+.univer-flow [class*='univer-workbench'] {
+  font-family: var(--univer-font-family);
+}
+
+/* Toolbar: a hairline under it instead of a shadow, matching Flow's headers. */
+.univer-flow [class*='univer-toolbar'] {
+  box-shadow: none;
+}

@@ -60,6 +60,8 @@ const DriveSetupPage = lazy(() => import("./features/drive/SetupPage"));
 const DriveTrashPage = lazy(() => import("./features/drive/TrashPage"));
 const DriveNotesPage = lazy(() => import("./features/drive/NotesPage"));
 const DriveActivityPage = lazy(() => import("./features/drive/ActivityPage"));
+const OfficeHome = lazy(() => import("./features/office/OfficeHome"));
+const OfficeEditorPage = lazy(() => import("./features/office/EditorPage"));
 
 // Admin / manager
 const HomePage = lazy(() => import("./features/home/HomePage"));
@@ -185,6 +187,9 @@ const App = () => (
                   <Route path="/drive/:driveId/trash" element={<ProtectedRoute require="drive.use"><DriveTrashPage /></ProtectedRoute>} />
                   <Route path="/drive/:driveId/notes" element={<ProtectedRoute require="drive.use"><DriveNotesPage /></ProtectedRoute>} />
                   <Route path="/drive/:driveId/activity" element={<ProtectedRoute require="drive.use"><DriveActivityPage /></ProtectedRoute>} />
+                  <Route path="/office" element={<ProtectedRoute require="office.use"><OfficeHome /></ProtectedRoute>} />
+                  <Route path="/office/:view" element={<ProtectedRoute require="office.use"><OfficeHome /></ProtectedRoute>} />
+                  <Route path="/office/:kindPath/:id" element={<ProtectedRoute require="office.use"><OfficeEditorPage /></ProtectedRoute>} />
 
                   <Route element={<LegacyPageFrame />}>
                     {/* Admins and managers */}
