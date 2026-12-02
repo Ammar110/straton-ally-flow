@@ -39,6 +39,7 @@ import { ThreadPane } from './components/ThreadPane';
 import { TypingIndicator } from './components/TypingIndicator';
 import { ChannelResourceBar, ChannelResourceView } from './components/ChannelResources';
 import { PinnedMessagesDialog } from './components/MessageToolsDialogs';
+import { CreatePollDialog } from './components/CreatePollDialog';
 import { invitedRoom } from './jam-invite';
 import { InJamMark, PRESENCE_LABEL, PresenceDot, StatusEmoji, statusTitle, untilLabel, usePresence, useStatus } from './presence';
 import { useJamStatus } from './jam-api';
@@ -143,6 +144,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const { mutate: setChatHidden } = useSetChatHidden();
   const [addOpen, setAddOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('messages');
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
@@ -482,6 +484,7 @@ function ChannelView({ channelId }: { channelId: string }) {
               onTypingChange={typing.notifyTyping}
               onRecordingChange={typing.notifyRecording}
               placeholderHint={selfDm ? 'Jot something down' : undefined}
+              onCreatePoll={() => setPollOpen(true)}
               onSubmit={async ({ body, mentions, files, uploads, onUploadProgress }) => {
                 if (uploads.length > 0 && user) {
                   sendWhenUploaded(() => socketRef.current, { channelId, parentId: null, userId: user.id, body, mentions, uploads });
@@ -554,6 +557,7 @@ function ChannelView({ channelId }: { channelId: string }) {
       {isOwner && !isDm ? (
         <AddMembersDialog channelId={channelId} existing={memberIds} open={addOpen} onOpenChange={setAddOpen} />
       ) : null}
+      {pollOpen ? <CreatePollDialog channelId={channelId} onClose={() => setPollOpen(false)} /> : null}
       {!isDm && user?.accessRole === 'admin' && meta.name ? (
         <RenameChannelDialog
           channelId={channelId}

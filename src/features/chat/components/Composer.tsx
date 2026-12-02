@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { AlertCircle, AtSign, Bold, Check, ChevronDown, Code2, Italic, Link2, List, ListOrdered, Mic, Paperclip, Pilcrow, Plus, RotateCw, SendHorizontal, Smile, SquareCode, SquareSlash, Strikethrough, TextQuote, Underline, Video, X } from 'lucide-react';
+import { AlertCircle, AtSign, BarChart3, Bold, Check, ChevronDown, Code2, Italic, Link2, List, ListOrdered, Mic, Paperclip, Pilcrow, Plus, RotateCw, SendHorizontal, Smile, SquareCode, SquareSlash, Strikethrough, TextQuote, Underline, Video, X } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -73,6 +73,7 @@ interface ComposerProps {
   onRecordingChange?: (kind: 'audio' | 'video' | null) => void;
   /** Shown in the empty box instead of the placeholder, which stays the accessible name. */
   placeholderHint?: string;
+  onCreatePoll?: () => void;
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer({
@@ -92,6 +93,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   onTypingChange,
   onRecordingChange,
   placeholderHint,
+  onCreatePoll,
 }, ref) {
   const [text, setText] = useState(initialText);
   const [files, setFiles] = useState<File[]>([]);
@@ -655,6 +657,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <DropdownMenuContent align="start" side="top">
                 <DropdownMenuItem onSelect={() => { if (fileInputRef.current) { fileInputRef.current.accept = ''; fileInputRef.current.click(); } }}><Paperclip className="mr-2 h-4 w-4" />Upload a file</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => { if (fileInputRef.current) { fileInputRef.current.accept = 'image/*'; fileInputRef.current.click(); } }}>Upload an image</DropdownMenuItem>
+                {onCreatePoll ? <DropdownMenuItem onSelect={onCreatePoll}><BarChart3 className="mr-2 h-4 w-4" /> Create a poll</DropdownMenuItem> : null}
               </DropdownMenuContent>
             </DropdownMenu>
           </>

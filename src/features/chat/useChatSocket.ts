@@ -188,11 +188,11 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
     if (!token) presenceStore.clear();
   }, [token]);
 
-  const socket = (chatOpen || inJam) && connectionState && connectionState.token === token ? connectionState.socket : null;
+  const socket = connectionState && connectionState.token === token ? connectionState.socket : null;
   const channelIds = (channels ?? []).map((channel) => channel.id).sort().join(',');
 
   useEffect(() => {
-    if (!socket || !channelIds) return;
+    if (!socket || !channelIds || (!chatOpen && !inJam)) return;
     const ids = channelIds.split(',');
     const join = () => ids.forEach((channelId) => socket.emit('chat:join', { channelId, parentId: null }));
     socket.on('connect', join);
@@ -201,7 +201,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       socket.off('connect', join);
       ids.forEach((channelId) => socket.emit('chat:leave', { channelId, parentId: null }));
     };
-  }, [socket, channelIds]);
+  }, [socket, channelIds, chatOpen, inJam]);
 
   useEffect(() => {
     const timer = setInterval(() => setActivityMap((current) => {
