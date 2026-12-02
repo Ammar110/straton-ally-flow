@@ -37,6 +37,9 @@ export const driveKeys = {
   trash: (driveId: string) => ['drive', 'contents', driveId, 'trash'] as const,
   members: (driveId: string) => ['drive', 'members', driveId] as const,
   notes: (driveId: string) => ['drive', 'notes', driveId] as const,
+  noteSearch: (driveId: string, query: string) => ['drive', 'notes-search', driveId, query] as const,
+  notePreviews: (driveId: string, noteIds?: string[]) => ['drive', 'note-previews', driveId, ...(noteIds ? [noteIds] : [])] as const,
+  unreadActivity: () => ['drive', 'unread-activity'] as const,
   noteComments: (noteId: string) => ['drive', 'note-comments', noteId] as const,
   activity: (driveId: string, page: number) => ['drive', 'activity', driveId, page] as const,
   shares: (fileId: string) => ['drive', 'shares', fileId] as const,
@@ -97,7 +100,7 @@ export function useDriveStatus() {
 /** What can be read changes with a lock, so nothing read before may stay on screen. */
 async function accessChanged(queryClient: QueryClient, driveId: string) {
   await queryClient.invalidateQueries({ queryKey: driveKeys.drives() });
-  for (const queryKey of [driveKeys.contents(driveId), driveKeys.notes(driveId), driveKeys.members(driveId), ['drive', 'note-comments'], ['drive', 'activity', driveId], ['drive', 'shares'], ['drive', 'search']]) {
+  for (const queryKey of [driveKeys.contents(driveId), driveKeys.notes(driveId), ['drive', 'notes-search', driveId], driveKeys.notePreviews(driveId), driveKeys.members(driveId), ['drive', 'note-comments'], ['drive', 'activity', driveId], ['drive', 'shares'], ['drive', 'search']]) {
     void queryClient.resetQueries({ queryKey });
   }
 }
@@ -262,6 +265,41 @@ export function useNotes(driveId: string, enabled = true) {
   });
 }
 
+export function useNoteSearch(driveId: string, query: string, enabled = true) {
+  return useQuery({
+    queryKey: driveKeys.noteSearch(driveId, query),
+    enabled: enabled && query.trim().length >= 2,
+    queryFn: async () => unwrap<DriveNote[]>(await db.rpc('search_drive_notes', { _drive_id: driveId, _query: query.trim() })) ?? [],
+  });
+}
+
+export interface NotePreview {
+  note_id: string;
+  comment_count: number;
+  comments: Pick<DriveNoteComment, 'id' | 'author_id' | 'body' | 'created_at'>[];
+}
+
+export function useNotePreviews(driveId: string, noteIds: string[], enabled = true) {
+  return useQuery({
+    queryKey: driveKeys.notePreviews(driveId, noteIds),
+    enabled: enabled && noteIds.length > 0,
+    queryFn: async () => unwrap<NotePreview[]>(await db.rpc('get_drive_note_previews', { _drive_id: driveId, _note_ids: noteIds })) ?? [],
+  });
+}
+
+export interface DriveUnreadActivity { drive_id: string; unread_count: number }
+export function useDriveUnreadActivity(enabled = true) {
+  return useQuery({
+    queryKey: driveKeys.unreadActivity(), enabled, refetchInterval: 30_000,
+    queryFn: async () => unwrap<DriveUnreadActivity[]>(await db.rpc('get_drive_unread_activity')) ?? [],
+  });
+}
+
+export async function markDriveActivitySeen(driveId: string, seenThrough: string, queryClient: QueryClient) {
+  unwrap(await db.rpc('mark_drive_activity_seen', { _drive_id: driveId, _seen_through: seenThrough }));
+  await queryClient.invalidateQueries({ queryKey: driveKeys.unreadActivity() });
+}
+
 export function useShares(fileId: string | undefined) {
   return useQuery({
     queryKey: driveKeys.shares(fileId ?? ''),
@@ -407,6 +445,8 @@ export function useNoteMutations(driveId: string) {
   const socket = useChatSocket();
   const onSuccess = () => {
     void queryClient.invalidateQueries({ queryKey: driveKeys.notes(driveId) });
+    void queryClient.invalidateQueries({ queryKey: ['drive', 'notes-search', driveId] });
+    void queryClient.invalidateQueries({ queryKey: driveKeys.unreadActivity() });
     socket?.emit('drive:notes:changed', { driveId });
   };
   return {
@@ -444,6 +484,7 @@ export function useNoteCommentMutations(driveId: string, noteId: string) {
   const socket = useChatSocket();
   const onSuccess = () => {
     void queryClient.invalidateQueries({ queryKey: driveKeys.noteComments(noteId) });
+    void queryClient.invalidateQueries({ queryKey: driveKeys.notePreviews(driveId) });
     socket?.emit('drive:notes:changed', { driveId });
   };
   return {

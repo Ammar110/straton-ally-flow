@@ -27,12 +27,12 @@ const message = (files: ReturnType<typeof file>[] = []): ChatMessage => ({
   id: 'm1', channel_id: 'c1', user_id: 'ann', author_kind: 'user', parent_id: null, body: 'Hello', mentions: [], metadata: {}, reply_count: 0,
   last_reply_at: null, edited_at: null, deleted_at: null, created_at: '2026-12-02T10:00:00Z', reactions: [], message_attachments: files,
 });
-const show = (files?: ReturnType<typeof file>[]) =>
+const show = (files?: ReturnType<typeof file>[], onReply?: (value: ChatMessage) => void, onOpenThread = vi.fn(), quoted?: ChatMessage) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
         <MemoryRouter>
-          <MessageItem message={message(files)} compact={false} people={[]} canReact onOpenThread={vi.fn()}
+          <MessageItem message={quoted ?? message(files)} compact={false} people={[]} canReact onReply={onReply} onOpenThread={onOpenThread}
             byId={new Map([['ann', { user_id: 'ann', full_name: 'Ann Example', avatar_url: null, designation: null, email: '', status: 'active' as const }]])} />
         </MemoryRouter>
       </TooltipProvider>
@@ -41,6 +41,24 @@ const show = (files?: ReturnType<typeof file>[]) =>
 const toolbar = () => screen.getByRole('button', { name: 'Add reaction', hidden: true }).parentElement!;
 
 beforeEach(() => mocks.react.mockReset());
+
+describe('replying in the conversation', () => {
+  it('keeps Reply and Reply in thread as separate actions', () => {
+    const reply = vi.fn();
+    const thread = vi.fn();
+    show(undefined, reply, thread);
+    fireEvent.click(screen.getByRole('button', { name: 'Reply', hidden: true }));
+    expect(reply).toHaveBeenCalledWith(expect.objectContaining({ id: 'm1' }));
+    expect(thread).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply in thread', hidden: true }));
+    expect(thread).toHaveBeenCalledWith(expect.objectContaining({ id: 'm1' }));
+  });
+  it('shows a quoted message with a link to its source', () => {
+    const quoted = { ...message(), id: 'm2', body: 'My answer', metadata: { reply_to: { id: 'm1', author: 'Ann Example', body: 'Hello' } } };
+    show(undefined, undefined, vi.fn(), quoted);
+    expect(screen.getByRole('link', { name: /Ann Example Hello/ })).toHaveAttribute('href', '/chat/c1#m-m1');
+  });
+});
 
 describe('reacting', () => {
   it('keeps the toolbar while the choices are open, so they stay in place', async () => {

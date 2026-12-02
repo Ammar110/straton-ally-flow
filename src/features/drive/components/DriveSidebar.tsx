@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Building2, HardDrive, History, LayoutGrid, LockKeyhole, PlugZap, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePermissions } from '@/hooks/usePermissions';
-import { useDrives } from '../api';
+import { useDriveUnreadActivity, useDrives } from '../api';
 import { canEdit, driveHref } from '../lib';
 import { NewDriveDialog } from './dialogs';
 
@@ -11,6 +11,7 @@ export default function DriveSidebar({ onNavigate }: { onNavigate?: () => void }
   const { pathname } = useLocation();
   const { can } = usePermissions();
   const { data: drives = [], isLoading } = useDrives();
+  const { data: unreadActivity = [] } = useDriveUnreadActivity();
   const [newOpen, setNewOpen] = useState(false);
   const activeId = /^\/drive\/([^/]+)/.exec(pathname)?.[1];
 
@@ -75,7 +76,7 @@ export default function DriveSidebar({ onNavigate }: { onNavigate?: () => void }
                 {activeId === d.id ? (
                   <>
                     {row(`${base}/notes`, 'Notes', <StickyNote className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />, pathname === `${base}/notes`, true)}
-                    {row(`${base}/activity`, 'Activity', <History className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />, pathname === `${base}/activity`, true)}
+                    {row(`${base}/activity`, 'Activity', <History className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />, pathname === `${base}/activity`, true, unreadActivity.find((entry) => entry.drive_id === d.id)?.unread_count ? <span className="rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">{unreadActivity.find((entry) => entry.drive_id === d.id)?.unread_count}</span> : null)}
                     {canEdit(d.my_role)
                       ? row(`${base}/trash`, 'Trash', <Trash2 className="h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />, pathname === `${base}/trash`, true)
                       : null}

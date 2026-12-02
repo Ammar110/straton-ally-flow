@@ -21,7 +21,7 @@ import { format, addHours } from 'date-fns';
 import { formatBytes, namesToTokens, QUICK_EMOJI, splitComposerMentions, tokensToNames } from '../format';
 import { formatLink, formatSelection, type FormatAction, type FormatResult } from '../composer-format';
 import { useCancelScheduledMessage, useScheduleMessage, useScheduledMessages } from '../api';
-import type { DirectoryPerson } from '../types';
+import type { ChatMessage, DirectoryPerson } from '../types';
 import { PersonAvatar } from './PersonAvatar';
 import { InJamMark } from '../presence';
 import { cancelUpload, retryUpload, startUpload, useUploads, type ChatUpload } from '../chat-outbox';
@@ -41,6 +41,7 @@ const MENTION_QUERY = /(^|\s)@([^\s@][^@\n]{0,30})?$/;
 
 export interface ComposerHandle {
   addFiles: (list: FileList | File[]) => void;
+  focus: () => void;
 }
 
 export interface ComposerSubmit {
@@ -74,6 +75,8 @@ interface ComposerProps {
   /** Shown in the empty box instead of the placeholder, which stays the accessible name. */
   placeholderHint?: string;
   onCreatePoll?: () => void;
+  replyingTo?: ChatMessage | null;
+  onCancelReply?: () => void;
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer({
@@ -94,6 +97,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   onRecordingChange,
   placeholderHint,
   onCreatePoll,
+  replyingTo,
+  onCancelReply,
 }, ref) {
   const [text, setText] = useState(initialText);
   const [files, setFiles] = useState<File[]>([]);
@@ -233,7 +238,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   };
 
-  useImperativeHandle(ref, () => ({ addFiles }));
+  useImperativeHandle(ref, () => ({ addFiles, focus: () => textareaRef.current?.focus() }));
 
   const applyResult = (result: FormatResult) => {
     setText(result.text);
@@ -467,6 +472,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      {replyingTo ? <div className="flex items-start gap-2 border-b border-border bg-primary/5 px-3 py-2"><div className="min-w-0 flex-1 border-l-[3px] border-primary pl-2"><p className="text-xs font-semibold text-primary">Replying to {people.find((person) => person.user_id === replyingTo.user_id)?.full_name ?? 'Former member'}</p><p className="truncate text-xs text-muted-foreground">{replyingTo.body || 'Attachment'}</p></div><button type="button" onClick={onCancelReply} aria-label="Cancel reply" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button></div> : null}
       {suggestions.length > 0 ? (
         <div
           role="listbox"
@@ -731,7 +737,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <DropdownMenu>
               <DropdownMenuTrigger asChild><ComposerIconButton label="Send options"><ChevronDown className="h-3.5 w-3.5" /></ComposerIconButton></DropdownMenuTrigger>
               <DropdownMenuContent align="end" side="top">
-                <DropdownMenuItem disabled={!text.trim() || files.length > 0 || Boolean(recording)} onSelect={openSchedule}>Schedule message…</DropdownMenuItem>
+                <DropdownMenuItem disabled={!text.trim() || files.length > 0 || Boolean(recording) || Boolean(replyingTo)} onSelect={openSchedule}>Schedule message…</DropdownMenuItem>
                 <DropdownMenuItem onSelect={openSchedule}>View scheduled messages{scheduled.data?.length ? ` (${scheduled.data.length})` : ''}</DropdownMenuItem>
                 {files.length > 0 ? <p className="max-w-52 px-2 py-1 text-[11px] text-muted-foreground">Attachments and clips can only be sent now.</p> : null}
               </DropdownMenuContent>
@@ -754,7 +760,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <label className="space-y-1 text-sm font-medium">Send at
             <input type="datetime-local" value={sendAt} onChange={(event) => setSendAt(event.target.value)} className="block w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring" />
           </label>
-          <button type="button" onClick={() => void schedule()} disabled={!text.trim() || files.length > 0 || Boolean(recording) || scheduleMessage.isPending} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{scheduleMessage.isPending ? 'Scheduling…' : 'Schedule current message'}</button>
+          <button type="button" onClick={() => void schedule()} disabled={!text.trim() || files.length > 0 || Boolean(recording) || Boolean(replyingTo) || scheduleMessage.isPending} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{scheduleMessage.isPending ? 'Scheduling…' : 'Schedule current message'}</button>
           <div className="border-t border-border pt-3">
             <p className="mb-2 text-[12px] font-medium text-muted-foreground">Scheduled in this conversation</p>
             {scheduled.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : scheduled.data?.length ? (

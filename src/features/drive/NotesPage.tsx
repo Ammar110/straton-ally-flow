@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { useDeferredValue, useMemo, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
-import { MessageCircle, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { MessageCircle, Pencil, Plus, Search, StickyNote, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { useDirectory } from '@/features/chat/api';
 import { useAuth } from '@/hooks/useAuth';
-import { useDrive, useNoteCommentMutations, useNoteComments, useNoteMutations, useNotes } from './api';
+import { useDrive, useNoteCommentMutations, useNoteComments, useNoteMutations, useNotePreviews, useNoteSearch, useNotes } from './api';
 import { useNotesRealtime } from './useNotesRealtime';
 import { EmptyState, RowSkeleton } from './components/bits';
 import { EditLockBanner, LockedDrive } from './components/DriveLock';
@@ -115,6 +115,13 @@ export default function DriveNotesPage() {
   const { drive, isLoading: driveLoading } = useDrive(driveId);
   // Locked notes read as none at all: don't keep that answer.
   const { data: notes = [], isLoading, isError, refetch } = useNotes(driveId, Boolean(drive?.my_role));
+  const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search.trim());
+  const searching = deferredSearch.length >= 2;
+  const noteSearch = useNoteSearch(driveId, deferredSearch, Boolean(drive?.my_role));
+  const visibleNotes = searching ? noteSearch.data ?? [] : search.trim() ? notes.filter((note) => `${note.title} ${note.body}`.toLowerCase().includes(search.trim().toLowerCase())) : notes;
+  const { data: previews = [] } = useNotePreviews(driveId, visibleNotes.map((note) => note.id), Boolean(drive?.my_role));
+  const previewById = useMemo(() => new Map(previews.map((preview) => [preview.note_id, preview])), [previews]);
   const { remove } = useNoteMutations(driveId);
   const { user } = useAuth();
   const { byId } = useDirectory();
@@ -142,13 +149,16 @@ export default function DriveNotesPage() {
         ) : null}
       </div>
       <EditLockBanner drive={drive} />
+      <div className="relative mb-4 max-w-md"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden /><Input value={search} onChange={(event) => setSearch(event.target.value)} maxLength={100} placeholder="Search notes by title or content" aria-label="Search notes" className="pl-9 pr-9" />{search ? <button type="button" onClick={() => setSearch('')} aria-label="Clear note search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button> : null}</div>
       {isError ? (
         <EmptyState icon={StickyNote} title="Notes couldn't be loaded" action={<Button size="sm" variant="outline" onClick={() => void refetch()}>Try again</Button>} />
-      ) : notes.length === 0 ? (
-        <EmptyState icon={StickyNote} title="No notes yet" />
+      ) : noteSearch.isError && searching ? <EmptyState icon={Search} title="Search failed" action={<Button variant="outline" size="sm" onClick={() => void noteSearch.refetch()}>Try again</Button>} />
+      : (isLoading || (searching && noteSearch.isLoading)) ? <RowSkeleton />
+      : visibleNotes.length === 0 ? (
+        <EmptyState icon={search ? Search : StickyNote} title={search ? 'No matching notes' : 'No notes yet'} />
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {notes.map((n) => (
+          {visibleNotes.map((n) => (
             <li key={n.id} className={cn('flex flex-col rounded-lg border p-4', CARD[n.color])}>
               <div className="flex items-start gap-1">
                 <h3 className="min-w-0 flex-1 break-words text-[14px] font-semibold">{n.title}</h3>
@@ -167,7 +177,10 @@ export default function DriveNotesPage() {
               <p className="mt-3 text-[11px] text-muted-foreground">
                 {byId.get(n.created_by ?? '')?.full_name ?? n.created_by_name ?? 'Former member'} · {format(parseISO(n.updated_at), 'd MMM yyyy')}
               </p>
-              <button type="button" onClick={() => setCommenting(n)} className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-foreground/10 hover:text-foreground"><MessageCircle className="h-3.5 w-3.5" /> Comments</button>
+              <div className="mt-3 border-t border-current/10 pt-3">
+                {previewById.get(n.id)?.comments.map((comment) => <div key={comment.id} className="mb-2 rounded-md bg-background/50 px-2.5 py-2 text-xs"><p className="font-semibold">{byId.get(comment.author_id)?.full_name ?? 'Former member'} <span className="font-normal text-muted-foreground">· {format(parseISO(comment.created_at), 'd MMM, h:mm a')}</span></p><p className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-foreground/80">{comment.body}</p></div>)}
+                <button type="button" onClick={() => setCommenting(n)} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-foreground/10 hover:text-foreground"><MessageCircle className="h-3.5 w-3.5" /> {previewById.get(n.id)?.comment_count ? `View all ${previewById.get(n.id)?.comment_count} comments` : 'Add a comment'}</button>
+              </div>
             </li>
           ))}
         </ul>

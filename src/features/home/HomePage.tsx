@@ -44,7 +44,7 @@ function useMyClock(employeeId: string | null) {
     queryKey: ['home', 'clock', employeeId, today()],
     enabled: Boolean(employeeId),
     queryFn: async () => {
-      const cols = 'in_time,out_time,check_in_at,check_out_at,break_start_at,status';
+      const cols = 'date,in_time,out_time,check_in_at,check_out_at,break_start_at,status';
       // An open shift from yesterday (night shift) wins over today's row.
       const [open, todayRow] = await Promise.all([
         supabase.from('attendance').select(cols).eq('employee_id', employeeId!).not('in_time', 'is', null).is('out_time', null).order('check_in_at', { ascending: false }).limit(1).maybeSingle(),

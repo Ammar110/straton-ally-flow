@@ -3,9 +3,10 @@ import { useLocation } from 'react-router-dom';
 import type { Socket } from 'socket.io-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
+import { can } from '@/lib/permissions';
 import { chatKeys, useMyChannels } from './api';
 import { presenceStore } from './presence';
-import { jamStore, useJamOpen } from './jam-store';
+import { jamStore } from './jam-store';
 
 type ActivityKind = 'typing' | 'audio' | 'video';
 
@@ -103,9 +104,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const chatOpen = pathname === '/chat' || pathname.startsWith('/chat/');
   const { session, user } = useAuth();
-  // The chat inside a Jam works on every page.
-  const inJam = useJamOpen();
-  const { data: channels } = useMyChannels((chatOpen || inJam) && Boolean(user));
+  const { data: channels } = useMyChannels(Boolean(user && can(user, 'chat.use')));
   const queryClient = useQueryClient();
   const [connectionState, setConnectionState] = useState<{ token: string; socket: Socket } | null>(null);
   const [activityMap, setActivityMap] = useState<Map<string, ActiveActivity>>(() => new Map());
@@ -192,7 +191,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
   const channelIds = (channels ?? []).map((channel) => channel.id).sort().join(',');
 
   useEffect(() => {
-    if (!socket || !channelIds || (!chatOpen && !inJam)) return;
+    if (!socket || !channelIds) return;
     const ids = channelIds.split(',');
     const join = () => ids.forEach((channelId) => socket.emit('chat:join', { channelId, parentId: null }));
     socket.on('connect', join);
@@ -201,7 +200,7 @@ export function ChatSocketProvider({ children }: { children: ReactNode }) {
       socket.off('connect', join);
       ids.forEach((channelId) => socket.emit('chat:leave', { channelId, parentId: null }));
     };
-  }, [socket, channelIds, chatOpen, inJam]);
+  }, [socket, channelIds]);
 
   useEffect(() => {
     const timer = setInterval(() => setActivityMap((current) => {

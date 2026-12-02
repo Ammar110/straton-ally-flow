@@ -12,6 +12,9 @@ export function useNotesRealtime(driveId: string, enabled: boolean) {
     const changed = (event: { driveId?: string }) => {
       if (event?.driveId !== driveId) return;
       void queryClient.invalidateQueries({ queryKey: driveKeys.notes(driveId) });
+      void queryClient.invalidateQueries({ queryKey: ['drive', 'notes-search', driveId] });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.notePreviews(driveId) });
+      void queryClient.invalidateQueries({ queryKey: driveKeys.unreadActivity() });
       void queryClient.invalidateQueries({ queryKey: ['drive', 'note-comments'] });
     };
     socket.on('connect', join);

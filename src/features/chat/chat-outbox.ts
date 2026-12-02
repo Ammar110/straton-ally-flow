@@ -26,6 +26,7 @@ export interface OutgoingMessage {
   userId: string;
   body: string;
   mentions: string[];
+  metadata?: Record<string, unknown>;
   uploads: ChatUpload[];
   createdAt: string;
   status: 'uploading' | 'sending' | 'failed';
