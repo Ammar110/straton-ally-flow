@@ -2,10 +2,19 @@ import { randomUUID } from 'node:crypto';
 import addressparser from 'nodemailer/lib/addressparser';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import { MailError } from './errors.js';
+import { htmlToText } from './html.js';
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const MAX_RECIPIENTS = 100;
 const MAX_BODY_CHARS = 1_000_000;
+const MAX_HTML_CHARS = 500_000;
+const IMPORTANCE = ['high', 'normal', 'low'];
+const SENSITIVITY = ['normal', 'personal', 'private', 'confidential'];
+const IMPORTANCE_HEADERS = {
+  high: { 'X-Priority': '1 (Highest)', Importance: 'High' },
+  low: { 'X-Priority': '5 (Lowest)', Importance: 'Low' },
+};
+const SENSITIVITY_HEADERS = { personal: 'Personal', private: 'Private', confidential: 'Confidential' };
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
 
 /** "Ana <ana@x.com>, bo@y.com" or a list of either, as checked { name, address } pairs. */
@@ -65,6 +74,12 @@ export function readDraft(input, { requireRecipients = true } = {}) {
   const subject = String(input?.subject ?? '').replace(/[\r\n]+/g, ' ').slice(0, 900);
   const text = String(input?.text ?? '');
   if (text.length > MAX_BODY_CHARS) throw new MailError(413, 'too_large', 'The message text is too long.');
+  const html = String(input?.html ?? '');
+  if (html.length > MAX_HTML_CHARS) throw new MailError(413, 'too_large', 'The message is too long.');
+  const importance = IMPORTANCE.includes(input?.importance) ? input.importance : 'normal';
+  const sensitivity = SENSITIVITY.includes(input?.sensitivity) ? input.sensitivity : 'normal';
+  const readReceipt = input?.readReceipt === true;
+  const deliveryReceipt = input?.deliveryReceipt === true;
   const inReplyTo = typeof input?.inReplyTo === 'string' && ID_LIST.test(input.inReplyTo) ? input.inReplyTo.trim() : undefined;
   const references = Array.isArray(input?.references) ? input.references.filter((id) => typeof id === 'string' && ID_LIST.test(id)).slice(-30) : [];
 
@@ -74,6 +89,13 @@ export function readDraft(input, { requireRecipients = true } = {}) {
   for (const item of Array.isArray(input?.attachments) ? input.attachments.slice(0, 50) : []) {
     if (item?.ref) {
       const uid = Number(item.ref.uid);
+      if (item.ref.raw === true) {
+        if (typeof item.ref.folder !== 'string' || !Number.isInteger(uid) || uid < 1) {
+          throw new MailError(400, 'bad_attachment', 'One of the attachments is not valid.');
+        }
+        refs.push({ folder: item.ref.folder, uid, raw: true, filename: String(item.ref.filename ?? '').slice(0, 200) });
+        continue;
+      }
       if (typeof item.ref.folder !== 'string' || !Number.isInteger(uid) || uid < 1 || typeof item.ref.part !== 'string' || !/^[\d.]{1,40}$/.test(item.ref.part)) {
         throw new MailError(400, 'bad_attachment', 'One of the attachments is not valid.');
       }
@@ -89,7 +111,8 @@ export function readDraft(input, { requireRecipients = true } = {}) {
   }
 
   return {
-    to, cc, bcc, subject, text, inReplyTo, references, uploads, refs, uploadBytes: total,
+    to, cc, bcc, subject, text, html, importance, sensitivity, readReceipt, deliveryReceipt,
+    inReplyTo, references, uploads, refs, uploadBytes: total,
   };
 }
 
@@ -99,20 +122,25 @@ export function readDraft(input, { requireRecipients = true } = {}) {
  */
 export async function buildMessage(account, draft, attachments = []) {
   const domain = String(account.email).split('@')[1] || 'flow.local';
+  const headers = { 'X-Mailer': 'Flow' };
+  if (IMPORTANCE_HEADERS[draft.importance]) Object.assign(headers, IMPORTANCE_HEADERS[draft.importance]);
+  if (SENSITIVITY_HEADERS[draft.sensitivity]) headers.Sensitivity = SENSITIVITY_HEADERS[draft.sensitivity];
+  if (draft.readReceipt) headers['Disposition-Notification-To'] = account.email;
+  if (draft.deliveryReceipt) headers['Return-Receipt-To'] = account.email;
   const mail = {
     from: { name: account.display_name || '', address: account.email },
     to: draft.to,
     cc: draft.cc,
     bcc: draft.bcc,
     subject: draft.subject,
-    text: draft.text,
-    html: textToHtml(draft.text),
+    text: draft.text || htmlToText(draft.html),
+    html: draft.html.trim() ? draft.html : textToHtml(draft.text),
     inReplyTo: draft.inReplyTo,
     references: draft.references.length ? draft.references.join(' ') : undefined,
     attachments,
     messageId: `<${randomUUID()}@${domain}>`,
     date: new Date(),
-    headers: { 'X-Mailer': 'Flow' },
+    headers,
   };
   const sendable = await new MailComposer(mail).compile().build();
   const kept = new MailComposer(mail).compile();

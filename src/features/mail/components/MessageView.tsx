@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
-  Archive, ArrowLeft, ChevronDown, Download, FileText, Forward, FolderInput, Inbox, Mail, Pencil, Reply, ReplyAll, ShieldAlert, Star, Trash2,
+  Archive, ArrowLeft, ChevronDown, Copy as CopyIcon, Download, FileText, Flag, Forward, FolderInput, Inbox, Mail, MoreHorizontal, Pencil,
+  Printer, Reply, ReplyAll, RotateCcw, ShieldAlert, Star, Tag, Trash2, Volume2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -12,9 +13,13 @@ import { cn } from '@/lib/utils';
 import { downloadAttachment, useDeleteMessages, useMessage, useMoveMessages, useSetFlags, useThread, type MoveTarget } from '../api';
 import { openCompose } from '../compose-store';
 import {
-  displayName, fileSize, folderIcon, formatAddress, formatAddresses, forwardHeader, forwardSubject, fullDate, listDate, plainBody, quote, replySubject,
+  categoryDot, displayName, fileSize, folderIcon, formatAddress, formatAddresses, forwardHeader, forwardSubject, fullDate, listDate, plainBody, quote, replySubject,
 } from '../format';
 import type { Address, FullMessage, MailAccount, MailFolder, MessageRef, MessageSummary } from '../types';
+import { useCategories, useRestoreMessages, useSetMeta } from '../prefs-api';
+import { printMessage, readAloud, readingText } from '../print';
+import { escapeHtml, htmlToText, textToHtml } from '../rich';
+import { BlockSenderItem, CategoryDialog, CopyMenu, FollowUpMenu, SnoozeMenu } from './MessageActions';
 import { MailBody } from './MailBody';
 import { SenderAvatar } from './AccountTile';
 
@@ -52,6 +57,7 @@ function replySeed(message: FullMessage, ref: MessageRef, account: MailAccount, 
     inReplyTo: message.messageId ?? undefined,
     references: [...message.references, ...(message.messageId ? [message.messageId] : [])],
     answering: { folder: ref.folder, uid: ref.uid },
+    kind: 'reply' as const,
     focusBody: true,
   };
 }
@@ -107,7 +113,11 @@ export function MessageView({
   const flags = useSetFlags();
   const move = useMoveMessages();
   const remove = useDeleteMessages();
+  const restore = useRestoreMessages();
+  const meta = useSetMeta();
+  const categories = useCategories();
   const [showDetails, setShowDetails] = useState(false);
+  const [categoryOpen, setCategoryOpen] = useState(false);
 
   const target = { accountId: messageRef.accountId, folder: messageRef.folder, uids: [messageRef.uid] };
   const folder = folders?.find((f) => f.path === messageRef.folder);
@@ -151,7 +161,9 @@ export function MessageView({
     cc: formatAddresses(m.cc),
     bcc: formatAddresses(m.bcc),
     subject: m.subject,
+    html: m.html ?? undefined,
     text: plainBody(m),
+    kind: 'draft',
     inReplyTo: m.inReplyTo ?? undefined,
     references: m.references,
     draft: { folder: messageRef.folder, uid: messageRef.uid },
@@ -160,11 +172,45 @@ export function MessageView({
   const reply = (all: boolean) => account && openCompose(replySeed(m, messageRef, account, all));
   const forward = () => openCompose({
     accountId: messageRef.accountId,
+    kind: 'forward',
     subject: forwardSubject(m.subject),
     text: forwardHeader(m),
     references: [...m.references, ...(m.messageId ? [m.messageId] : [])],
     attachments: m.attachments.map((a) => ({ name: a.filename, type: a.type, size: a.size, ref: { folder: messageRef.folder, uid: messageRef.uid, part: a.part } })),
   });
+  const fromMe = Boolean(m.from && account && sameAddress(m.from, account.email));
+  const labels = m.categories ?? [];
+  const printThis = () => {
+    if (!printMessage({ subject: m.subject, from: m.from, to: m.to, date: m.date, html: m.html, text: m.text })) {
+      toast.error('Your browser blocked the print window.');
+    }
+  };
+  const speak = () => {
+    const spoken = m.text ?? htmlToText(m.html ?? '');
+    if (!readAloud(readingText(m.subject, displayName(m.from), spoken))) toast.error('This browser cannot read aloud.');
+  };
+  const forwardAttachment = () => openCompose({
+    accountId: messageRef.accountId,
+    kind: 'forward',
+    subject: forwardSubject(m.subject),
+    text: forwardHeader(m),
+    references: [...m.references, ...(m.messageId ? [m.messageId] : [])],
+    attachments: [{
+      name: `${(m.subject || 'message').replace(/[\\/:*?"<>|]/g, '-').slice(0, 80)}.eml`,
+      type: 'message/rfc822',
+      size: m.size,
+      ref: { folder: messageRef.folder, uid: messageRef.uid, part: 'raw', raw: true },
+    }],
+  });
+  const toggleCategory = (name: string) => meta.mutate(
+    { ...target, categories: labels.includes(name) ? labels.filter((c) => c !== name) : [...labels, name] },
+    { onError: fail },
+  );
+  const moveBack = () => restore.mutate(target, {
+    onError: fail,
+    onSuccess: () => { toast('Moved to Inbox'); onGone(); },
+  });
+
   const customFolders = (folders ?? []).filter((f) => f.path !== messageRef.folder);
   const others = (thread.data ?? []).filter((t) => !(t.folder === messageRef.folder && t.uid === messageRef.uid));
   const earlier = others.filter((t) => String(t.date) <= String(m.date));
@@ -214,6 +260,48 @@ export function MessageView({
             })}
           </DropdownMenuContent>
         </DropdownMenu>
+        <DropdownMenu>
+          <Tooltip delayDuration={300}>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label="More actions" className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">More</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="start" className="max-h-96 w-64 overflow-y-auto">
+            <DropdownMenuItem onSelect={printThis}>
+              <Printer className="mr-2 h-4 w-4 text-muted-foreground" />Print / Save as PDF
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={speak}>
+              <Volume2 className="mr-2 h-4 w-4 text-muted-foreground" />Read aloud
+            </DropdownMenuItem>
+            {!isDraft ? (
+              <DropdownMenuItem onSelect={forwardAttachment}>
+                <CopyIcon className="mr-2 h-4 w-4 text-muted-foreground" />Forward as attachment
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuSeparator />
+            {!isDraft ? <SnoozeMenu accountId={messageRef.accountId} folder={messageRef.folder} uids={[messageRef.uid]} onDone={onGone} /> : null}
+            <FollowUpMenu accountId={messageRef.accountId} folder={messageRef.folder} uid={messageRef.uid} />
+            <DropdownMenuItem onSelect={() => setCategoryOpen(true)}>
+              <Tag className="mr-2 h-4 w-4 text-muted-foreground" />Categories…
+            </DropdownMenuItem>
+            <CopyMenu accountId={messageRef.accountId} folder={messageRef.folder} uids={[messageRef.uid]} folders={folders} />
+            <DropdownMenuSeparator />
+            {m.from?.address ? <BlockSenderItem accountId={messageRef.accountId} folder={messageRef.folder} address={m.from.address} onDone={onGone} /> : null}
+            <DropdownMenuItem onSelect={() => moveTo({ role: 'spam' }, 'Moved to Junk')}>
+              <ShieldAlert className="mr-2 h-4 w-4 text-muted-foreground" />Report junk
+            </DropdownMenuItem>
+            {role === 'trash' || role === 'spam' ? (
+              <DropdownMenuItem onSelect={moveBack}>
+                <RotateCcw className="mr-2 h-4 w-4 text-muted-foreground" />Move back to Inbox
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div className="ml-auto flex items-center gap-0.5">
           {!isDraft ? (
             <ToolButton label="Mark unread" onClick={() => { flags.mutate({ ...target, seen: false }, { onError: fail }); onBack(); }}>
@@ -229,6 +317,26 @@ export function MessageView({
       <div className="min-h-0 flex-1 overflow-y-auto">
         <article className="mx-auto w-full max-w-[880px] px-4 pb-10 pt-5 md:px-6">
           <h1 className="text-[18px] font-semibold leading-snug">{m.subject || '(no subject)'}</h1>
+
+          {labels.length > 0 || m.followUpAt ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {labels.map((name) => {
+                const category = (categories.data ?? []).find((entry) => entry.name === name);
+                return (
+                  <span key={name} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                    <span className={cn('h-2 w-2 rounded-full', categoryDot(category?.color ?? 'slate'))} aria-hidden />
+                    {name}
+                  </span>
+                );
+              })}
+              {m.followUpAt ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-warning-foreground">
+                  <Flag className="h-2.5 w-2.5" aria-hidden />
+                  Following up {new Date(m.followUpAt).toLocaleDateString()}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           {earlier.length > 0 ? (
             <ul className="mt-4 space-y-2" aria-label="Earlier in this conversation">
@@ -288,6 +396,31 @@ export function MessageView({
             </ul>
           ) : null}
 
+          {!isDraft && !fromMe && account ? (
+            <div className="mt-5">
+              <p className="text-[12px] text-muted-foreground">Quick replies</p>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                {['Thanks!', 'Sounds good, thanks.', 'Will do.', 'Got it, thanks.'].map((words) => (
+                  <button
+                    key={words}
+                    type="button"
+                    onClick={() => {
+                      const seed = replySeed(m, messageRef, account, false);
+                      openCompose({
+                        ...seed,
+                        text: `${words}\n\n${seed.text ?? ''}`,
+                        html: `${escapeHtml(words)}<br><br>${textToHtml(seed.text ?? '')}`,
+                      });
+                    }}
+                    className="rounded-full border border-border px-3 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    {words}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           {later.length > 0 ? (
             <ul className="mt-5 space-y-2" aria-label="Later in this conversation">
               {later.map((item) => <ThreadItem key={`${item.folder}:${item.uid}`} item={item} accountId={messageRef.accountId} />)}
@@ -307,6 +440,15 @@ export function MessageView({
           </div>
         </article>
       </div>
+      {categoryOpen ? (
+        <CategoryDialog
+          accountId={messageRef.accountId}
+          folder={messageRef.folder}
+          uids={[messageRef.uid]}
+          current={labels}
+          onClose={() => setCategoryOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

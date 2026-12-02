@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { createRateLimiter } from '../drive/http.js';
 import { contentDisposition } from '../drive/http.js';
-import { buildMessage, MAX_ATTACHMENT_BYTES, readDraft } from './compose.js';
+import { readDraft } from './compose.js';
 import { explainMailError, logLine, MailError } from './errors.js';
 import * as box from './mailbox.js';
+import { createPrefsRouter } from './prefs-routes.js';
 import { PROVIDERS, publicProviders, resolveServers } from './providers.js';
+import { deliverMessage } from './send.js';
 import { MAX_ACCOUNTS } from './store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -81,7 +83,7 @@ export function createUnavailableRouter(reason, allowedOrigins = []) {
  * connector: { testConnection, createImapClient, createSmtpTransport } from connect.js.
  * pool: an IMAP pool from connect.js.
  */
-export function createMailRouter({ store, sealer, connector, pool, allowPrivate = false, allowedOrigins = [], log = console }) {
+export function createMailRouter({ store, prefs = null, sealer, connector, pool, allowPrivate = false, allowedOrigins = [], log = console }) {
   const router = express.Router();
   const netOptions = { allowPrivate };
   const setupLimit = createRateLimiter({ limit: 10, windowMs: 10 * 60_000 });
@@ -102,6 +104,14 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
     req.userId = userId;
     next();
   }));
+
+  if (prefs) router.use(createPrefsRouter({ prefs }));
+
+  /** Settings need the store; without it the server says Mail is not set up. */
+  function needPrefs() {
+    if (!prefs) throw new MailError(503, 'unavailable', 'Mail settings are not set up on this server yet.');
+    return prefs;
+  }
 
   /** The user's account, opened with its password. 404 for anyone else's. */
   async function loadAccount(req) {
@@ -131,6 +141,38 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
       if (!(error instanceof MailError)) log.warn(`Mail: IMAP failed for an account (${logLine(error)})`);
       throw explainMailError(error, { side: 'imap', provider: account.provider });
     }
+  }
+
+  function isoDate(value, label) {
+    const date = new Date(String(value));
+    if (Number.isNaN(date.getTime())) throw new MailError(400, 'bad_date', `${label} is not a valid date.`);
+    return date.toISOString();
+  }
+
+  /** Adds pins, categories and follow-up dates, and hides snoozed messages. */
+  async function decorate(userId, accountId, folder, page) {
+    if (!prefs || page.messages.length === 0) return page;
+    const uids = page.messages.map((m) => m.uid);
+    const [details, snoozed] = await Promise.all([
+      prefs.meta.list(userId, accountId, folder, uids),
+      prefs.snoozes.list(userId, accountId, folder),
+    ]);
+    const marked = new Map(details.map((row) => [row.uid, row]));
+    const hidden = new Set(snoozed.filter((row) => new Date(row.until) > new Date()).map((row) => row.uid));
+    return {
+      ...page,
+      messages: page.messages.filter((m) => !hidden.has(m.uid)).map((m) => ({
+        ...m,
+        pinned: marked.get(m.uid)?.pinned ?? false,
+        categories: marked.get(m.uid)?.categories ?? [],
+        followUpAt: marked.get(m.uid)?.follow_up_at ?? null,
+      })),
+    };
+  }
+
+  async function decorateMessage(userId, accountId, folder, message) {
+    const page = await decorate(userId, accountId, folder, { messages: [message], total: 1, page: 0, pageSize: 1, hasMore: false });
+    return page.messages[0] ?? message;
   }
 
   async function testLogin(provider, servers, login) {
@@ -287,16 +329,28 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
 
   // ---- Messages ----
 
+  const searchText = (value, max = 200) => (typeof value === 'string' ? value.replace(/[\r\n"\\]+/g, ' ').trim().slice(0, max) : '');
+  const searchDate = (value) => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+    const date = new Date(`${value}T00:00:00Z`);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  };
   const listOptions = (query) => ({
     page: Math.min(Math.max(Number.parseInt(query.page, 10) || 0, 0), 10_000),
-    query: typeof query.q === 'string' ? query.q.slice(0, 200) : '',
+    query: searchText(query.q),
     filter: ['unread', 'starred'].includes(query.filter) ? query.filter : undefined,
+    from: searchText(query.from, 254),
+    to: searchText(query.to, 254),
+    subject: searchText(query.subject),
+    since: searchDate(query.since),
+    before: searchDate(query.before),
   });
 
   router.get('/accounts/:accountId/messages', wrap(async (req, res) => {
     const account = await loadAccount(req);
     const folder = folderParam(req.query.folder);
-    res.json(await withImap(account, (client) => box.listMessages(client, folder, listOptions(req.query))));
+    const page = await withImap(account, (client) => box.listMessages(client, folder, listOptions(req.query)));
+    res.json(await decorate(req.userId, account.id, folder, page));
   }));
 
   // Every inbox together, newest first. More is loaded by asking for a higher limit.
@@ -317,7 +371,15 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
         return [];
       }
     }));
-    const messages = lists.flat().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
+    const newest = lists.flat().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, limit);
+    const byAccount = new Map();
+    for (const message of newest) byAccount.set(message.accountId, [...(byAccount.get(message.accountId) ?? []), message]);
+    const messages = [];
+    for (const [accountId, group] of byAccount) {
+      const page = await decorate(req.userId, accountId, 'INBOX', { messages: group, total: group.length, page: 0, pageSize: limit, hasMore: false });
+      messages.push(...page.messages);
+    }
+    messages.sort((a, b) => String(b.date).localeCompare(String(a.date)));
     res.json({ messages, total, hasMore: total > limit && limit < UNIFIED_MAX, limit, failed });
   }));
 
@@ -326,7 +388,8 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
     const folder = folderParam(req.query.folder);
     const uid = uidParam(req.query.uid);
     const markSeen = req.query.peek !== '1';
-    res.json({ message: await withImap(account, (client) => box.getMessage(client, folder, uid, { markSeen })) });
+    const message = await withImap(account, (client) => box.getMessage(client, folder, uid, { markSeen }));
+    res.json({ message: await decorateMessage(req.userId, account.id, folder, message) });
   }));
 
   router.post('/accounts/:accountId/thread', wrap(async (req, res) => {
@@ -399,67 +462,31 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
 
   // ---- Sending and drafts ----
 
-  async function attachmentsFor(account, draft) {
-    const files = [...draft.uploads];
-    if (draft.refs.length === 0) return files;
-    let total = draft.uploadBytes;
-    await withImap(account, async (client) => {
-      for (const ref of draft.refs) {
-        const file = await box.readAttachment(client, ref.folder, ref.uid, ref.part, MAX_ATTACHMENT_BYTES - total);
-        total += file.content.length;
-        files.push(file);
-      }
-    });
-    return files;
-  }
-
   const draftRef = (value) => (value && typeof value === 'object' ? { folder: folderParam(value.folder), uid: uidParam(value.uid) } : null);
 
   router.post('/accounts/:accountId/send', wrap(async (req, res) => {
     if (!sendLimit(req.userId)) throw new MailError(429, 'slow_down', 'You are sending a lot of mail. Wait a few minutes and try again.');
     const account = await loadAccount(req);
     const draft = readDraft(req.body);
-    const replacing = draftRef(req.body?.draft);
-    const answering = draftRef(req.body?.answering);
-    const built = await buildMessage(account, draft, await attachmentsFor(account, draft));
-
-    let transport;
-    try {
-      transport = await connector.createSmtpTransport(serversOf(account).smtp, account.login, netOptions);
-      await transport.sendMail({ envelope: built.envelope, raw: built.raw });
-    } catch (error) {
-      log.warn(`Mail: sending failed (${logLine(error)})`);
-      throw explainMailError(error, { side: 'smtp', provider: account.provider });
-    } finally {
-      transport?.close();
-    }
-
-    // Sent. What follows is tidying up; a failure there must not make the person send it again.
-    const warnings = [];
-    await withImap(account, async (client) => {
-      if (account.save_sent) {
-        try {
-          await box.appendMessage(client, await box.roleFolder(client, 'sent'), built.copy, ['\\Seen']);
-        } catch (error) {
-          log.warn(`Mail: could not file a sent message (${logLine(error)})`);
-          warnings.push('Sent, but a copy could not be saved in Sent.');
-        }
-      }
-      if (replacing) await box.expungeMessage(client, replacing.folder, replacing.uid).catch(() => {});
-      if (answering) {
-        await client.getMailboxLock(answering.folder).then(async (lock) => {
-          try { await client.messageFlagsAdd(String(answering.uid), ['\\Answered'], { uid: true }); } finally { lock.release(); }
-        }).catch(() => {});
-      }
-    }).catch(() => warnings.push('Sent, but the mailbox could not be updated.'));
-    res.json({ ok: true, messageId: built.messageId, warnings });
+    const result = await deliverMessage({
+      account,
+      draft,
+      replacing: draftRef(req.body?.draft),
+      answering: draftRef(req.body?.answering),
+      connector,
+      netOptions,
+      withImap,
+      log,
+    });
+    if (prefs) await prefs.recent.touch(req.userId, [...draft.to, ...draft.cc, ...draft.bcc]).catch(() => {});
+    res.json({ ok: true, messageId: result.messageId, warnings: result.warnings });
   }));
 
   router.post('/accounts/:accountId/drafts', wrap(async (req, res) => {
     const account = await loadAccount(req);
     const draft = readDraft(req.body, { requireRecipients: false });
     const replacing = draftRef(req.body?.draft);
-    const built = await buildMessage(account, draft, await attachmentsFor(account, draft));
+    const built = await buildMessage(account, draft, await attachmentsFor({ account, draft, withImap }));
     const saved = await withImap(account, async (client) => {
       const folder = await box.roleFolder(client, 'drafts');
       const appended = await box.appendMessage(client, folder, built.copy, ['\\Draft', '\\Seen']);
@@ -471,6 +498,142 @@ export function createMailRouter({ store, sealer, connector, pool, allowPrivate 
       return { ...appended, attachments };
     });
     res.json({ draft: { folder: saved.path, uid: saved.uid }, attachments: saved.attachments });
+  }));
+
+  // ---- What a person marked on a message, snoozing, blocking, sweeping, copying ----
+
+  router.post('/accounts/:accountId/messages/meta', wrap(async (req, res) => {
+    const settings = needPrefs();
+    const account = await loadAccount(req);
+    const folder = folderParam(req.body?.folder);
+    const uids = uidsParam(req.body?.uids);
+    const patch = {};
+    if (req.body?.pinned !== undefined) patch.pinned = req.body.pinned === true;
+    if (req.body?.categories !== undefined) {
+      const list = Array.isArray(req.body.categories) ? req.body.categories : [];
+      patch.categories = [...new Set(list.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim().slice(0, 40)))].slice(0, 10);
+    }
+    if (req.body?.follow_up_at !== undefined) {
+      patch.follow_up_at = req.body.follow_up_at === null ? null : isoDate(req.body.follow_up_at, 'Follow-up date');
+    }
+    await settings.meta.set(req.userId, account.id, folder, uids, patch);
+    res.json({ ok: true });
+  }));
+
+  // Snoozing hides a message from the lists until it is due; the mailbox is untouched.
+  router.post('/accounts/:accountId/messages/snooze', wrap(async (req, res) => {
+    const settings = needPrefs();
+    const account = await loadAccount(req);
+    const folder = folderParam(req.body?.folder);
+    const uids = uidsParam(req.body?.uids);
+    const until = req.body?.until === null || req.body?.until === undefined ? null : isoDate(req.body.until, 'Snooze time');
+    if (until && new Date(until).getTime() < Date.now() + 60_000) throw new MailError(400, 'bad_date', 'Choose a time in the future.');
+    await settings.snoozes.set(req.userId, account.id, folder, uids, until);
+    res.json({ ok: true, until });
+  }));
+
+  // Blocking keeps the address out of MailTips, and moves that sender's mail to Junk.
+  router.post('/accounts/:accountId/messages/block', wrap(async (req, res) => {
+    const settings = needPrefs();
+    const account = await loadAccount(req);
+    const folder = folderParam(req.body?.folder);
+    const address = emailParam(req.body?.address);
+    await settings.blocks.add(req.userId, address);
+    const moved = await withImap(account, async (client) => {
+      const junk = await box.roleFolder(client, 'spam');
+      const page = await box.listMessages(client, folder, { pageSize: 100, query: address });
+      const uids = page.messages.filter((m) => m.from && m.from.address.toLowerCase() === address).map((m) => m.uid);
+      if (uids.length > 0 && junk !== folder) await box.moveMessages(client, folder, uids, junk);
+      return uids.length;
+    });
+    res.json({ ok: true, blocked: address, moved, reported: req.body?.phishing === true });
+  }));
+
+  // Sweeping deals with everything from one sender at once.
+  router.post('/accounts/:accountId/messages/sweep', wrap(async (req, res) => {
+    const account = await loadAccount(req);
+    const folder = folderParam(req.body?.folder);
+    const address = emailParam(req.body?.address);
+    const action = req.body?.action === 'delete' ? 'delete' : 'archive';
+    const moved = await withImap(account, async (client) => {
+      const page = await box.listMessages(client, folder, { pageSize: 100, query: address });
+      const uids = page.messages.filter((m) => m.from && m.from.address.toLowerCase() === address).map((m) => m.uid).slice(0, 200);
+      if (uids.length === 0) return 0;
+      if (action === 'delete') await box.deleteMessages(client, folder, uids);
+      else await box.moveMessages(client, folder, uids, await box.roleFolder(client, 'archive'));
+      return uids.length;
+    });
+    res.json({ ok: true, moved, action });
+  }));
+
+  router.post('/accounts/:accountId/messages/copy', wrap(async (req, res) => {
+    const account = await loadAccount(req);
+    const folder = folderParam(req.body?.folder);
+    const uids = uidsParam(req.body?.uids);
+    const to = folderParam(req.body?.to);
+    await withImap(account, (client) => box.copyMessages(client, folder, uids, to));
+    res.json({ ok: true, to });
+  }));
+
+  // Putting a message back from Trash or Junk.
+  router.post('/accounts/:accountId/messages/restore', wrap(async (req, res) => {
+    const account = await loadAccount(req);
+    const folder = folderParam(req.body?.folder);
+    const uids = uidsParam(req.body?.uids);
+    await withImap(account, (client) => box.moveMessages(client, folder, uids, 'INBOX'));
+    res.json({ ok: true });
+  }));
+
+  // ---- Rules ----
+
+  router.post('/accounts/:accountId/rules/run', wrap(async (req, res) => {
+    const settings = needPrefs();
+    const account = await loadAccount(req);
+    const folder = folderParam(req.body?.folder);
+    const rules = (await settings.rules.list(req.userId)).filter((rule) => rule.enabled && (!rule.account_id || rule.account_id === account.id));
+    if (rules.length === 0) return res.json({ scanned: 0, changed: 0 });
+    const page = await withImap(account, (client) => box.listMessages(client, folder, { pageSize: 100 }));
+    let changed = 0;
+    await withImap(account, async (client) => {
+      for (const message of page.messages) {
+        for (const rule of rules) {
+          const from = `${message.from?.name ?? ''} ${message.from?.address ?? ''}`.toLowerCase();
+          const to = message.to.map((a) => `${a.name} ${a.address}`).join(' ').toLowerCase();
+          if (rule.match_from && !from.includes(rule.match_from.toLowerCase())) continue;
+          if (rule.match_to && !to.includes(rule.match_to.toLowerCase())) continue;
+          if (rule.match_subject && !message.subject.toLowerCase().includes(rule.match_subject.toLowerCase())) continue;
+          if (rule.has_attachment && !message.attachments) continue;
+          changed += 1;
+          if (rule.action_mark_read) await box.setFlags(client, folder, [message.uid], { seen: true }).catch(() => {});
+          if (rule.action_star) await box.setFlags(client, folder, [message.uid], { flagged: true }).catch(() => {});
+          if (rule.action_category) await settings.meta.addCategory(req.userId, account.id, folder, message.uid, rule.action_category).catch(() => {});
+          if (rule.action_delete) {
+            await box.deleteMessages(client, folder, [message.uid]).catch(() => {});
+            continue;
+          }
+          if (rule.action_move_role || rule.action_move_path) {
+            const target = rule.action_move_path || await box.roleFolder(client, rule.action_move_role);
+            await box.moveMessages(client, folder, [message.uid], target).catch(() => {});
+          }
+        }
+      }
+    });
+    res.json({ scanned: page.messages.length, changed });
+  }));
+
+  // ---- Sending later ----
+
+  router.post('/accounts/:accountId/schedule', wrap(async (req, res) => {
+    if (!sendLimit(req.userId)) throw new MailError(429, 'slow_down', 'You are sending a lot of mail. Wait a few minutes and try again.');
+    const settings = needPrefs();
+    const account = await loadAccount(req);
+    const sendAt = isoDate(req.body?.send_at, 'Send time');
+    const when = new Date(sendAt).getTime();
+    if (when < Date.now() + 60_000) throw new MailError(400, 'bad_date', 'Choose a time at least a minute from now.');
+    if (when > Date.now() + 365 * 24 * 60 * 60 * 1000) throw new MailError(400, 'bad_date', 'Choose a time within a year.');
+    readDraft(req.body?.mail);
+    const scheduled = await settings.scheduled.insert(req.userId, { account_id: account.id, send_at: sendAt, mail: req.body.mail });
+    res.status(201).json({ scheduled });
   }));
 
   // Errors: a sentence for the person, never a stack or a server's raw reply.
