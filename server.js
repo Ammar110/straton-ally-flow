@@ -11,6 +11,7 @@ import { attachChatSocket } from './server/chat-socket.js';
 import { createChatSocketAccess } from './server/chat-socket-auth.js';
 import { fetchLinkPreview, normalizePreviewUrl } from './server/link-preview.js';
 import { createJamService } from './server/chat-jam.js';
+import { createMail } from './server/mail/index.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const distDir = join(__dirname, 'dist');
@@ -43,6 +44,8 @@ app.set('trust proxy', 1);
 
 // Shared drive. Mounted before the JSON parser because it receives raw file chunks.
 app.use('/api/drive', await createDrive());
+// Mail. Also before the JSON parser: it reads its own larger bodies (attachments).
+app.use('/api/mail', createMail());
 
 // Middleware: JSON parsing (except webhook endpoint)
 app.use((req, res, next) => {
