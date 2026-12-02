@@ -4,7 +4,7 @@ import { AlertTriangle, Building2, HardDrive, History, LockKeyhole, Plus, Search
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { usePermissions } from '@/hooks/usePermissions';
-import { useDriveSearch, useDriveStatus, useDrives } from './api';
+import { useDriveSearch, useDriveStatus, useDriveUnreadActivity, useDrives } from './api';
 import { EmptyState, ItemIcon, RowSkeleton } from './components/bits';
 import { NewDriveDialog } from './components/dialogs';
 import { PreviewDialog, type PreviewFile } from './components/PreviewDialog';
@@ -60,6 +60,7 @@ function SearchResults({ query, drives }: { query: string; drives: Drive[] }) {
 export default function DriveHome() {
   const { can } = usePermissions();
   const { data: drives = [], isLoading, isError, refetch } = useDrives();
+  const { data: unreadActivity = [] } = useDriveUnreadActivity();
   const [newOpen, setNewOpen] = useState(false);
   const [query, setQuery] = useState('');
   const search = useDeferredValue(query);
@@ -134,6 +135,7 @@ export default function DriveHome() {
                 <p className="mt-2 text-[11px] text-muted-foreground">
                   {d.file_count} {Number(d.file_count) === 1 ? 'file' : 'files'} · {formatSize(Number(d.size_bytes))}
                 </p>
+                {unreadActivity.find((entry) => entry.drive_id === d.id)?.unread_count ? <p className="mt-2 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">{unreadActivity.find((entry) => entry.drive_id === d.id)?.unread_count} new updates · Open Activity to review</p> : null}
               </Link>
             );
           })}

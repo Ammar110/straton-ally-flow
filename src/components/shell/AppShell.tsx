@@ -17,6 +17,7 @@ import { NotificationBell } from './NotificationBell';
 import { PageSkeleton } from './PageSkeleton';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { UserMenu } from './UserMenu';
+import { useRailBadges, type RailBadges } from './useRailBadges';
 import {
   getActiveRailItem,
   getHomeHref,
@@ -39,13 +40,19 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 
 const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-function RailButton({ item, active }: { item: NavItem; active: boolean }) {
+function RailIndicator({ badge }: { badge?: RailBadges[string] }) {
+  if (!badge) return null;
+  const value = Number(badge.value) > 99 ? '99+' : badge.value;
+  return <span aria-hidden className={cn('absolute -right-1 -top-1 min-w-4 rounded-full px-1 text-center text-[10px] font-bold leading-4 shadow-sm', badge.tone === 'green' ? 'bg-emerald-500 text-white' : badge.tone === 'amber' ? 'bg-amber-500 text-black' : 'bg-primary text-primary-foreground')}>{value}</span>;
+}
+
+function RailButton({ item, active, badge }: { item: NavItem; active: boolean; badge?: RailBadges[string] }) {
   return (
     <Tooltip delayDuration={200}>
       <TooltipTrigger asChild>
         <Link
           to={item.href}
-          aria-label={item.label}
+          aria-label={`${item.label}${badge ? `, ${badge.label}` : ''}`}
           aria-current={active ? 'page' : undefined}
           className={cn(
             'relative flex h-10 w-10 items-center justify-center rounded-md transition-colors',
@@ -55,9 +62,10 @@ function RailButton({ item, active }: { item: NavItem; active: boolean }) {
         >
           {active ? <span className="absolute -left-2 top-2 h-6 w-0.5 rounded-r bg-rail-active" aria-hidden /> : null}
           <item.icon className="h-[18px] w-[18px]" />
+          <RailIndicator badge={badge} />
         </Link>
       </TooltipTrigger>
-      <TooltipContent side="right">{item.label}</TooltipContent>
+      <TooltipContent side="right">{item.label}{badge ? ` · ${badge.label}` : ''}</TooltipContent>
     </Tooltip>
   );
 }
@@ -85,7 +93,7 @@ function RailThemeToggle() {
   );
 }
 
-function Rail({ user, pathname }: { user: AuthUser; pathname: string }) {
+function Rail({ user, pathname, badges }: { user: AuthUser; pathname: string; badges: RailBadges }) {
   const items = getRailItems(user);
   const active = getActiveRailItem(user, pathname);
   return (
@@ -94,7 +102,7 @@ function Rail({ user, pathname }: { user: AuthUser; pathname: string }) {
         <img src="/favicon.png" alt="" className="h-7 w-7 rounded-md" />
       </Link>
       {items.map((item) => (
-        <RailButton key={item.id} item={item} active={item.id === active?.id} />
+        <RailButton key={item.id} item={item} active={item.id === active?.id} badge={badges[item.id]} />
       ))}
       <div className="mt-auto flex flex-col items-center gap-1">
         <NotificationBell />
@@ -105,6 +113,17 @@ function Rail({ user, pathname }: { user: AuthUser; pathname: string }) {
       </div>
     </nav>
   );
+}
+
+function MobileNavigation({ items, activeId, badges }: { items: NavItem[]; activeId?: string; badges: RailBadges }) {
+  return <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-40 flex h-14 items-stretch border-t border-border bg-background md:hidden">
+    {items.slice(0, 6).map((item) => {
+      const active = item.id === activeId;
+      return <Link key={item.id} to={item.href} aria-current={active ? 'page' : undefined} aria-label={`${item.label}${badges[item.id] ? `, ${badges[item.id]?.label}` : ''}`} className={cn('flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium', focusRing, active ? 'text-primary' : 'text-muted-foreground')}>
+        <span className="relative"><item.icon className="h-5 w-5" /><RailIndicator badge={badges[item.id]} /></span><span className="truncate">{item.label}</span>
+      </Link>;
+    })}
+  </nav>;
 }
 
 function SidebarLinks({ sections, onNavigate }: { sections: NavSection[]; onNavigate?: () => void }) {
@@ -175,6 +194,7 @@ function SearchButton({ onClick, compact }: { onClick: () => void; compact?: boo
 
 export function AppShell() {
   const { user } = useAuth();
+  const badges = useRailBadges(user);
   const { pathname } = useLocation();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -306,7 +326,7 @@ export function AppShell() {
   return (
     <div className="flex h-screen overflow-hidden bg-background text-foreground">
       <div className="hidden md:flex">
-        <Rail user={user} pathname={pathname} />
+        <Rail user={user} pathname={pathname} badges={badges} />
       </div>
 
       {resizeChat ? (
@@ -364,29 +384,7 @@ export function AppShell() {
         </SheetContent>
       </Sheet>
 
-      <nav
-        aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 flex h-14 items-stretch border-t border-border bg-background md:hidden"
-      >
-        {railItems.slice(0, 5).map((item) => {
-          const active = item.id === activeRail?.id;
-          return (
-            <Link
-              key={item.id}
-              to={item.href}
-              aria-current={active ? 'page' : undefined}
-              className={cn(
-                'flex flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium',
-                focusRing,
-                active ? 'text-primary' : 'text-muted-foreground',
-              )}
-            >
-              <item.icon className="h-5 w-5" />
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
+      <MobileNavigation items={railItems} activeId={activeRail?.id} badges={badges} />
 
       <Suspense fallback={null}>
         <UploadTray />

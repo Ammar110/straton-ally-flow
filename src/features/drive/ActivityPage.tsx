@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { format, parseISO } from 'date-fns';
-import { Activity, ArrowDownToLine, FilePlus2, FolderPlus, History, Link2, RotateCcw, Trash2, UserRound } from 'lucide-react';
+import { Activity, ArrowDownToLine, FilePlus2, FolderPlus, History, Link2, RotateCcw, StickyNote, Trash2, UserRound } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useDirectory } from '@/features/chat/api';
-import { useDrive, useDriveActivity } from './api';
+import { markDriveActivitySeen, useDrive, useDriveActivity } from './api';
 import { EmptyState, RowSkeleton } from './components/bits';
 import { LockedDrive } from './components/DriveLock';
 
 const ACTIONS: Record<string, { text: string; icon: typeof Activity }> = {
   uploaded: { text: 'uploaded', icon: FilePlus2 }, folder_created: { text: 'created folder', icon: FolderPlus },
+  note_created: { text: 'added note', icon: StickyNote },
   renamed: { text: 'renamed', icon: Activity }, moved: { text: 'moved', icon: Activity },
   trashed: { text: 'moved to trash', icon: Trash2 }, restored: { text: 'restored', icon: RotateCcw },
   purged: { text: 'permanently deleted', icon: Trash2 }, trash_emptied: { text: 'emptied the trash', icon: Trash2 }, shared: { text: 'created a share link for', icon: Link2 },
@@ -23,6 +25,10 @@ export default function DriveActivityPage() {
   const [page, setPage] = useState(0);
   const { data: rows = [], isLoading, isError, refetch } = useDriveActivity(driveId, page, Boolean(drive?.my_role));
   const { byId } = useDirectory();
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (page === 0 && !isLoading && !isError && drive?.my_role && rows[0]) void markDriveActivitySeen(driveId, rows[0].created_at, queryClient).catch(() => {});
+  }, [page, isLoading, isError, drive?.my_role, driveId, queryClient, rows]);
   if (driveLoading || isLoading) return <div className="page"><RowSkeleton /></div>;
   if (!drive) return <div className="page"><EmptyState icon={History} title="This drive isn't available" /></div>;
   if (drive.locked && drive.password_scope === 'open') return <LockedDrive drive={drive} />;

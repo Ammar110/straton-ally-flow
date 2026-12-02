@@ -45,9 +45,11 @@ export function useMyProjects() {
   });
 }
 
-export function useMyTasks() {
+export function useMyTasks(enabled = true) {
   return useQuery({
     queryKey: projectKeys.myTasks(),
+    enabled,
+    refetchInterval: 60_000,
     queryFn: async () => unwrap<MyTask[]>(await db.rpc('get_my_tasks')) ?? [],
   });
 }

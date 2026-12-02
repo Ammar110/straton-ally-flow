@@ -20,6 +20,7 @@ const isAway = () => document.visibilityState === 'hidden' || !document.hasFocus
 
 export function shouldGroup(prev: ChatMessage | undefined, msg: ChatMessage) {
   if (!prev) return false;
+  if (msg.metadata?.reply_to) return false;
   if (prev.user_id !== msg.user_id || prev.author_kind !== msg.author_kind) return false;
   if (prev.reply_count > 0 || prev.deleted_at) return false;
   if (new Date(prev.created_at).toDateString() !== new Date(msg.created_at).toDateString()) return false;
@@ -37,6 +38,7 @@ interface MessageListProps {
   /** Messages newer than this (from others) get a "New" divider. Captured on open. */
   lastReadAt: string | null;
   onOpenThread: (message: ChatMessage) => void;
+  onReply?: (message: ChatMessage) => void;
   highlightId?: string;
   /** Changes each time the conversation is opened: then the newest message, or the linked one, is shown. */
   openKey?: string;
@@ -55,6 +57,7 @@ export function MessageList({
   readOnly = false,
   lastReadAt,
   onOpenThread,
+  onReply,
   highlightId,
   openKey,
   oneToOne,
@@ -125,6 +128,9 @@ export function MessageList({
   // An opened conversation shows its newest message, whatever was read there before.
   const linked = useRef<string>();
   const ready = !query.isLoading && !query.isError;
+  useEffect(() => {
+    if (highlightId && ready && !messages.some((message) => message.id === highlightId) && hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [highlightId, ready, messages, hasNextPage, isFetchingNextPage, fetchNextPage]);
   useLayoutEffect(() => {
     linked.current = undefined;
     if (ready && !highlightId) toNewest();
@@ -257,6 +263,7 @@ export function MessageList({
                     canReact={canReact}
                     readOnly={readOnly}
                     onOpenThread={onOpenThread}
+                    onReply={onReply}
                     highlighted={message.id === highlightId}
                     delivery={receipt.delivery}
                     views={receipt.views}

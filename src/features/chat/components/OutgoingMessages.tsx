@@ -14,12 +14,12 @@ import { PersonAvatar } from './PersonAvatar';
 export function sendWhenUploaded(
   queryClient: QueryClient,
   socket: () => Socket | null,
-  input: { channelId: string; parentId: string | null; userId: string; body: string; mentions: string[]; uploads: ChatUpload[] },
+  input: { channelId: string; parentId: string | null; userId: string; body: string; mentions: string[]; uploads: ChatUpload[]; metadata?: Record<string, unknown> },
 ) {
   return queueMessage(input, async (item, files) => {
     const message = await postMessage(
       queryClient,
-      { channelId: item.channelId, userId: item.userId, body: item.body, mentions: item.mentions, parentId: item.parentId },
+      { channelId: item.channelId, userId: item.userId, body: item.body, mentions: item.mentions, parentId: item.parentId, metadata: item.metadata },
       files.map(({ upload, path }) => ({ path, name: upload.file.name, type: upload.file.type, size: upload.file.size })),
     );
     const connection = socket();

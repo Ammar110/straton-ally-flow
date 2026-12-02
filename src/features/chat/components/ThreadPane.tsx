@@ -27,11 +27,13 @@ interface ThreadPaneProps {
   oneToOne?: boolean;
   isMember?: boolean;
   onClose: () => void;
+  onReply?: (message: ChatMessage) => void;
+  highlightId?: string;
 }
 
 const NO_REPLIES: ChatMessage[] = [];
 
-export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, maxFileBytes, oneToOne = false, isMember = false, onClose }: ThreadPaneProps) {
+export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId, people, canPost, canReact, readOnly = false, maxFileBytes, oneToOne = false, isMember = false, onClose, onReply, highlightId }: ThreadPaneProps) {
   const { user } = useAuth();
   const thread = useThread(parentId);
   const send = useSendMessage();
@@ -52,6 +54,12 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' });
   }, [parentId, replies.length]);
+
+  useEffect(() => {
+    if (!highlightId) return;
+    const target = document.getElementById(`m-${highlightId}`);
+    if (target && scrollRef.current?.contains(target)) target.scrollIntoView({ block: 'center' });
+  }, [highlightId, parentId, replies.length]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -90,7 +98,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
           <p className="px-4 py-6 text-[13px] text-muted-foreground">This thread isn't available.</p>
         ) : (
           <>
-            {parent ? <MessageItem message={parent} compact={false} byId={byId} people={people} canReact={canReact} readOnly={readOnly} /> : null}
+            {parent ? <MessageItem message={parent} compact={false} byId={byId} people={people} canReact={canReact} readOnly={readOnly} onReply={onReply} /> : null}
             {thread.isError ? (
               <div className="mx-4 my-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-[12px]">
                 <p className="font-medium">Could not load thread replies.</p>
@@ -116,6 +124,7 @@ export function ThreadPane({ socket, parentId, initialParent, channelTitle, byId
                 people={people}
                 canReact={canReact}
                 readOnly={readOnly}
+                onReply={onReply}
                 {...messageReceipt(reply, readers, oneToOne, user?.id)}
               />
             ))}

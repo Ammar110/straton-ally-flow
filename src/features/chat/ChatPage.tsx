@@ -145,6 +145,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const [addOpen, setAddOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('messages');
   const memberIds = useMemo(() => (membersQuery.data ?? []).map((m) => m.user_id), [membersQuery.data]);
@@ -161,6 +162,7 @@ function ChannelView({ channelId }: { channelId: string }) {
   const jamStatus = useJamStatus(channelId, isMember);
   const driveStatus = useDriveStatus();
   const composerRef = useRef<ComposerHandle>(null);
+  useEffect(() => setReplyingTo(null), [channelId]);
   const invitedRoomSid = invitedRoom(searchParams);
   const jam = useJam();
   const inThisJam = jam?.target.channelId === channelId;
@@ -248,6 +250,14 @@ function ChannelView({ channelId }: { channelId: string }) {
     [setSearchParams],
   );
   const closeThread = useCallback(() => setSearchParams((p) => (p.delete('thread'), p), { state: { keepScroll: true } }), [setSearchParams]);
+  const replyInChat = useCallback((message: ChatMessage) => {
+    setActiveTab('messages');
+    setReplyingTo(message);
+    const target = new URL(window.location.href);
+    target.searchParams.delete('thread');
+    navigate(`${target.pathname}${target.search}`, { replace: true, state: { keepScroll: true } });
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, [navigate]);
   const selectTab = useCallback((tab: string) => {
     setActiveTab(tab);
     if (tab !== 'messages') closeThread();
@@ -464,6 +474,7 @@ function ChannelView({ channelId }: { channelId: string }) {
           readOnly={isDm && (!dmMembersReady || inactiveDm)}
           lastReadAt={lastReadAt ?? null}
           onOpenThread={openThread}
+          onReply={canPost ? replyInChat : undefined}
           highlightId={highlightId}
           openKey={opened.current.key}
           oneToOne={oneToOne}
@@ -485,12 +496,17 @@ function ChannelView({ channelId }: { channelId: string }) {
               onRecordingChange={typing.notifyRecording}
               placeholderHint={selfDm ? 'Jot something down' : undefined}
               onCreatePoll={() => setPollOpen(true)}
+              replyingTo={replyingTo}
+              onCancelReply={() => setReplyingTo(null)}
               onSubmit={async ({ body, mentions, files, uploads, onUploadProgress }) => {
+                const metadata = replyingTo ? { reply_to_id: replyingTo.id } : undefined;
                 if (uploads.length > 0 && user) {
-                  sendWhenUploaded(() => socketRef.current, { channelId, parentId: null, userId: user.id, body, mentions, uploads });
+                  sendWhenUploaded(() => socketRef.current, { channelId, parentId: null, userId: user.id, body, mentions, uploads, metadata });
+                  setReplyingTo(null);
                   return;
                 }
-                const message = await send.mutateAsync({ channelId, body, mentions, files, onUploadProgress });
+                const message = await send.mutateAsync({ channelId, body, mentions, files, onUploadProgress, metadata });
+                setReplyingTo(null);
                 if (socket?.connected) socket.emit('chat:message:sent', { channelId, parentId: null, messageId: message.id });
               }}
             />
@@ -539,6 +555,8 @@ function ChannelView({ channelId }: { channelId: string }) {
           oneToOne={oneToOne}
           isMember={isMember}
           onClose={closeThread}
+          onReply={canPost ? replyInChat : undefined}
+          highlightId={highlightId}
         />
       ) : null}
 

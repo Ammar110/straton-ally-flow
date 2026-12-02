@@ -1,5 +1,5 @@
 import { forwardRef, memo, useState, type ComponentProps } from 'react';
-import { BellOff, Bookmark, Check, Clock3, Copy, FileText, Forward, Link2, Pin, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2, UserRoundPlus, MailOpen } from 'lucide-react';
+import { BellOff, Bookmark, Check, Clock3, Copy, CornerUpLeft, FileText, Forward, Link2, Pin, Plus, MessageSquareText, MoreHorizontal, Pencil, SmilePlus, Trash2, UserRoundPlus, MailOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -32,6 +32,7 @@ interface MessageItemProps {
   canReact: boolean;
   readOnly?: boolean;
   onOpenThread?: (message: ChatMessage) => void;
+  onReply?: (message: ChatMessage) => void;
   highlighted?: boolean;
   /** Ticks on your own message in a one-to-one chat. */
   delivery?: DeliveryState;
@@ -61,6 +62,7 @@ function RegularMessageItem({
   canReact,
   readOnly = false,
   onOpenThread,
+  onReply,
   highlighted,
   delivery,
   views,
@@ -93,6 +95,7 @@ function RegularMessageItem({
   const isMuted = actions?.muted.has(rootId) ?? false;
   const reminder = actions?.reminders.get(message.id);
   const forwarded = message.metadata?.forwarded_from as { author?: string } | undefined;
+  const reply = message.metadata?.reply_to as { id?: string; parent_id?: string | null; author?: string; body?: string } | undefined;
 
   const reactionGroups = groupReactions(message.reactions, user?.id);
 
@@ -160,6 +163,7 @@ function RegularMessageItem({
         ) : null}
 
         {forwarded?.author && !deleted ? <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground"><Forward className="h-3 w-3" />Forwarded from <span className="font-medium text-foreground">{forwarded.author}</span></div> : null}
+        {reply?.id && !deleted ? <Link to={`/chat/${message.channel_id}${reply.parent_id ? `?thread=${reply.parent_id}` : ''}#m-${reply.id}`} className="mb-1.5 block max-w-xl rounded-md border-l-[3px] border-primary bg-primary/5 px-2.5 py-1.5 text-left hover:bg-primary/10"><span className="block truncate text-xs font-semibold text-primary">{reply.author ?? 'Former member'}</span><span className="block truncate text-xs text-muted-foreground">{reply.body || 'Attachment'}</span></Link> : null}
         {isPinned && !deleted ? <button type="button" onClick={() => setPinsOpen(true)} className="mb-1 flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"><Pin className="h-3 w-3" />Pinned</button> : null}
 
         {editing ? (
@@ -295,6 +299,7 @@ function RegularMessageItem({
               </PopoverContent>
             </Popover>
           ) : null}
+          {onReply && !readOnly ? <ActionButton label="Reply" onClick={() => onReply(message)}><CornerUpLeft className="h-4 w-4" /></ActionButton> : null}
           {onOpenThread && !message.parent_id ? (
             <ActionButton label="Reply in thread" onClick={() => onOpenThread(message)}>
               <MessageSquareText className="h-4 w-4" />
@@ -307,6 +312,8 @@ function RegularMessageItem({
               </ActionButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
+              {onReply && !readOnly ? <DropdownMenuItem onSelect={() => onReply(message)}><CornerUpLeft className="mr-2 h-4 w-4" />Reply in chat</DropdownMenuItem> : null}
+              {onOpenThread && !message.parent_id ? <DropdownMenuItem onSelect={() => onOpenThread(message)}><MessageSquareText className="mr-2 h-4 w-4" />Reply in thread</DropdownMenuItem> : null}
               {!message.parent_id ? <DropdownMenuItem onSelect={() => void markMessageUnread(message).then(() => { navigate('/home'); void queryClient.invalidateQueries({ queryKey: chatKeys.channels() }); }).catch((error) => toast.error(error instanceof Error ? error.message : 'Could not mark unread'))}><MailOpen className="mr-2 h-4 w-4" />Mark unread</DropdownMenuItem> : null}
               <DropdownMenuItem onSelect={() => void act('saved', isSaved)}><Bookmark className="mr-2 h-4 w-4" />{isSaved ? 'Remove from saved' : 'Add to saved'}</DropdownMenuItem>
               <DropdownMenuSub><DropdownMenuSubTrigger><Clock3 className="mr-2 h-4 w-4" />{reminder ? 'Change reminder' : 'Add a reminder'}</DropdownMenuSubTrigger><DropdownMenuSubContent className="w-48">{[[20, 'In 20 minutes'], [60, 'In 1 hour'], [1440, 'Tomorrow'], [10080, 'Next week']].map(([minutes, label]) => <DropdownMenuItem key={minutes} onSelect={() => void remind(Number(minutes))}>{label}</DropdownMenuItem>)}{reminder ? <><DropdownMenuSeparator /><DropdownMenuItem onSelect={() => void remind()}>Remove reminder</DropdownMenuItem></> : null}</DropdownMenuSubContent></DropdownMenuSub>
