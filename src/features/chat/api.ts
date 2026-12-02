@@ -545,6 +545,21 @@ export function useToggleReaction() {
   });
 }
 
+/** Labels on a channel message. Any member who can read the channel may label it. */
+export function useSetMessageLabels() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ message, labels }: { message: ChatMessage; labels: string[] }) =>
+      unwrap<{ message_id: string; labels: string[] }>(await db.rpc('set_message_labels', { _message_id: message.id, _labels: labels })),
+    onMutate: ({ message, labels }) =>
+      patchMessageInCache(queryClient, message.channel_id, message.id, (m) => ({
+        ...m,
+        metadata: { ...m.metadata, labels },
+      })),
+    onError: (_error, { message }) => void queryClient.invalidateQueries({ queryKey: chatKeys.messages(message.channel_id) }),
+  });
+}
+
 export function useMarkRead() {
   const queryClient = useQueryClient();
   return useMutation({

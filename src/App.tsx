@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, type ComponentType } from "react";
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ConfirmDialogHost } from "@/components/ui/confirm-dialog";
+import { setAppNavigate } from "@/lib/app-navigation";
 import { AuthProvider } from "@/hooks/useAuth";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { FlowMathRoute } from "@/components/auth/FlowMathRoute";
@@ -22,6 +24,16 @@ const page = <T extends Record<string, unknown>>(loader: () => Promise<T>, name:
   lazy(async () => ({ default: (await loader())[name] as ComponentType }));
 
 const IncomingJam = page(() => import('@/features/chat/components/IncomingJam'), 'IncomingJam');
+
+/** Lets helpers outside React (message links) navigate through the router. */
+function AppNavigationBridge() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    setAppNavigate((to) => navigate(to));
+    return () => setAppNavigate(null);
+  }, [navigate]);
+  return null;
+}
 
 function WorkspaceShell() {
   useDeliveryReceipts();
@@ -130,9 +142,11 @@ const App = () => (
       <TooltipProvider>
         <Toaster />
         <Sonner />
+        <ConfirmDialogHost />
         <PWAInstallPrompt />
         <ServiceWorkerRegistration />
         <BrowserRouter>
+          <AppNavigationBridge />
           <AuthProvider>
             <ChatSocketProvider>
             <StatusProvider>

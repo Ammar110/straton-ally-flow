@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ActivityIcon } from './ActivityIcon';
-import { Bookmark, ChevronDown, Compass, Hash, Lock, Plus, Search, SquarePen, UserX } from 'lucide-react';
+import { Bookmark, ChevronDown, Compass, Hash, Lock, PencilLine, Plus, Search, SquarePen, UserX } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/useAuth';
@@ -16,6 +16,7 @@ import { openChatDialog } from './dialogs';
 import { PersonAvatar } from './PersonAvatar';
 import { InJamMark, StatusEmoji, useInJam } from '../presence';
 import { SavedMessagesDialog } from './MessageToolsDialogs';
+import { useDraftChannelIds } from '../drafts';
 
 export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { user } = useAuth();
@@ -23,6 +24,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
   const { data: channels = [], isLoading } = useMyChannels();
   const { byId, isLoading: directoryLoading } = useDirectory();
   const activities = useChatActivities();
+  const draftIds = useDraftChannelIds(user?.id);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [showAllDms, setShowAllDms] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
@@ -93,7 +95,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
           {first ? <li className="group/row relative">{first}</li> : null}
           {items.map((channel) => (
             <li key={channel.id} className="group/row relative">
-              <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} activity={activityByChannel.get(channel.id)} inactive={isAdmin && isReadOnlyDm(channel, byId, user?.id)} onNavigate={onNavigate} />
+              <ChannelRow channel={channel} active={channel.id === activeId} label={channelLabel(channel, byId, user?.id)} activity={activityByChannel.get(channel.id)} inactive={isAdmin && isReadOnlyDm(channel, byId, user?.id)} hasDraft={draftIds.has(channel.id)} onNavigate={onNavigate} />
               <ChatRowMenu channel={channel} label={channelLabel(channel, byId, user?.id)} active={channel.id === activeId} />
             </li>
           ))}
@@ -186,7 +188,7 @@ export default function ChatSidebar({ onNavigate }: { onNavigate?: () => void })
             ) : null,
             selfDm?.starred ? null : selfDm ? (
               <>
-                <ChannelRow channel={selfDm} active={selfDm.id === activeId} label={channelLabel(selfDm, byId, user?.id)} activity={undefined} onNavigate={onNavigate} />
+                <ChannelRow channel={selfDm} active={selfDm.id === activeId} label={channelLabel(selfDm, byId, user?.id)} activity={undefined} hasDraft={draftIds.has(selfDm.id)} onNavigate={onNavigate} />
                 <ChatRowMenu channel={selfDm} label={channelLabel(selfDm, byId, user?.id)} active={selfDm.id === activeId} />
               </>
             ) : (
@@ -223,6 +225,7 @@ function ChannelRow({
   label,
   activity,
   inactive,
+  hasDraft,
   onNavigate,
 }: {
   channel: ChannelSummary;
@@ -230,6 +233,8 @@ function ChannelRow({
   label: string;
   activity?: ChatActivity;
   inactive?: boolean;
+  /** A half-written message is saved in this conversation. */
+  hasDraft?: boolean;
   onNavigate?: () => void;
 }) {
   const { user } = useAuth();
@@ -246,7 +251,7 @@ function ChannelRow({
       to={`/chat/${channel.id}`}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      aria-label={`${label}${inactive ? ', deactivated' : ''}${inJam ? ', in a Jam' : ''}${activityText ? `. ${activityText}` : ''}`}
+      aria-label={`${label}${inactive ? ', deactivated' : ''}${inJam ? ', in a Jam' : ''}${hasDraft ? ', has a draft' : ''}${activityText ? `. ${activityText}` : ''}`}
       title={label}
       className={cn(
         'flex min-h-8 min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md px-2 py-1 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -270,7 +275,7 @@ function ChannelRow({
         <Hash className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       )}
       <span className="min-w-0 flex-1 overflow-hidden">
-        <span className={cn('flex min-w-0 items-center gap-1.5', unread && 'font-semibold text-foreground')}><InJamMark userId={person} /><span className="truncate">{label}</span>{person ? <StatusEmoji userId={person} className="text-[12px]" /> : null}{activity ? <ActivityIcon kind={activity.kind} className="ml-0.5" /> : null}</span>
+        <span className={cn('flex min-w-0 items-center gap-1.5', unread && 'font-semibold text-foreground')}><InJamMark userId={person} /><span className="truncate">{label}</span>{hasDraft ? <PencilLine className="h-3 w-3 shrink-0 text-primary/80" aria-hidden /> : null}{person ? <StatusEmoji userId={person} className="text-[12px]" /> : null}{activity ? <ActivityIcon kind={activity.kind} className="ml-0.5" /> : null}</span>
       </span>
       {inactive ? <UserX className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" /> : null}
       {channel.mention_count > 0 && !active ? (

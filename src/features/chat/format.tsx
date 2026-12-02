@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { format, isToday, isYesterday } from 'date-fns';
+import { LinkChip } from './components/LinkChip';
 import type { ChannelSummary, DirectoryPerson } from './types';
 
 export const MENTION_TOKEN = /<@([0-9a-f-]{36})>/g;
@@ -81,7 +82,7 @@ export function formatBytes(bytes: number | null) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const INLINE = /(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\+\+[^+\n]+\+\+)|(~~[^~\n]+~~)|(?<![\w])_([^_\n]+)_(?![\w])|<@([0-9a-f-]{36})>|(https?:\/\/[^\s<]+[^\s<.,:;"')\]])/g;
+const INLINE = /(\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\))|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\+\+[^+\n]+\+\+)|(~~[^~\n]+~~)|(?<![\w])_([^_\n]+)_(?![\w])|<@([0-9a-f-]{36})>|(https?:\/\/[^\s<]+[^\s<.,:;"')\]])/g;
 
 function renderInline(text: string, byId: Map<string, DirectoryPerson>, meId: string | undefined, keyBase: string, depth = 0): ReactNode[] {
   if (depth > 4) return [text];
@@ -94,7 +95,7 @@ function renderInline(text: string, byId: Map<string, DirectoryPerson>, meId: st
     const key = `${keyBase}-${i++}`;
     const [whole, linked, linkLabel, linkUrl, code, bold, underline, strike, italic, mention, url] = match;
     if (linked) {
-      out.push(<a key={key} href={linkUrl} target="_blank" rel="noreferrer noopener" className="text-primary underline underline-offset-2 hover:no-underline">{linkLabel}</a>);
+      out.push(<LinkChip key={key} url={linkUrl} label={linkLabel} />);
     } else if (code) {
       out.push(
         <code key={key} className="rounded bg-muted px-1 py-0.5 font-mono text-[12px]">
@@ -126,11 +127,7 @@ function renderInline(text: string, byId: Map<string, DirectoryPerson>, meId: st
         </span>,
       );
     } else if (url) {
-      out.push(
-        <a key={key} href={url} target="_blank" rel="noreferrer noopener" className="text-primary underline-offset-2 hover:underline">
-          {url}
-        </a>,
-      );
+      out.push(<LinkChip key={key} url={url} />);
     } else {
       out.push(whole);
     }

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import { Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -88,6 +88,14 @@ export default function DriveNotesPage() {
   const [editing, setEditing] = useState<DriveNote | 'new' | null>(null);
   const [deleting, setDeleting] = useState<DriveNote | null>(null);
   const canEdit = roleCanEdit(drive?.my_role);
+  const [searchParams] = useSearchParams();
+  const linkedNoteId = searchParams.get('note');
+
+  // A "?note=" link from chat brings that note into view and marks it.
+  useEffect(() => {
+    if (!linkedNoteId) return;
+    document.getElementById(`note-${linkedNoteId}`)?.scrollIntoView({ block: 'center' });
+  }, [linkedNoteId, notes.length]);
 
   if (driveLoading || isLoading) return <div className="page"><RowSkeleton /></div>;
   if (!drive) return <div className="page"><EmptyState icon={StickyNote} title="This drive isn't available">You may not have access, or it no longer exists.</EmptyState></div>;
@@ -114,7 +122,11 @@ export default function DriveNotesPage() {
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {notes.map((n) => (
-            <li key={n.id} className={cn('flex flex-col rounded-lg border p-4', CARD[n.color])}>
+            <li
+              key={n.id}
+              id={`note-${n.id}`}
+              className={cn('flex scroll-mt-24 flex-col rounded-lg border p-4', CARD[n.color], linkedNoteId === n.id && 'ring-2 ring-primary')}
+            >
               <div className="flex items-start gap-1">
                 <h3 className="min-w-0 flex-1 break-words text-[14px] font-semibold">{n.title}</h3>
                 {canEdit ? (

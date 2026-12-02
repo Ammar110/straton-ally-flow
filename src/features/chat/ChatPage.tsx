@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams,
 import { Bell, BellOff, Hash, Headphones, Link2, Loader2, Lock, LogOut, Megaphone, MoreHorizontal, Pencil, Pin, Search, Star, Target, Trash2, UserPlus, UserX, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
@@ -425,7 +426,15 @@ function ChannelView({ channelId }: { channelId: string }) {
                     <DropdownMenuItem
                       className="text-destructive focus:text-destructive"
                       onSelect={async () => {
-                        if (meta.kind === 'private' && !window.confirm('Leave this private channel? You will need an invite to rejoin.')) return;
+                        if (meta.kind === 'private') {
+                          const ok = await confirmDialog({
+                            title: `Leave #${meta.name}?`,
+                            description: 'You will need an invite to rejoin a private channel.',
+                            confirmLabel: 'Leave channel',
+                            destructive: true,
+                          });
+                          if (!ok) return;
+                        }
                         await leave.mutateAsync(channelId);
                         navigate('/chat');
                       }}
@@ -466,6 +475,7 @@ function ChannelView({ channelId }: { channelId: string }) {
           openKey={opened.current.key}
           oneToOne={oneToOne}
           isMember={isMember}
+          isChannel={!isDm}
         />
 
         <div className="shrink-0 px-4 pb-4 pt-1">
@@ -477,6 +487,7 @@ function ChannelView({ channelId }: { channelId: string }) {
               key={channelId}
               channelId={channelId}
               people={people}
+              draftUserId={user?.id}
               maxFileBytes={driveStatus.data?.maxFileBytes}
               placeholder={`Message ${prefix}${title}`}
               onTypingChange={typing.notifyTyping}
