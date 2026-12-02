@@ -121,6 +121,36 @@ MAIL_TEST_SERVER=127.0.0.1 node --test server/mail/mail.test.js
 
 The tests use an in-memory account store and never touch Supabase. Frontend tests: `npx vitest run src/features/mail`. `.env.local` points at the production project, so don't add real mailboxes from a local run; use a throwaway Supabase and `MAIL_ALLOW_PRIVATE_HOSTS=true` with GreenMail instead.
 
+## Office (Docs and Sheets)
+
+**Office** in the left rail is Flow's own word processor and spreadsheet, built on the open-source edition of [Univer](https://github.com/dream-num/univer) (Apache-2.0). Everyone who signs in can use it. The home page lists recent files, Docs, Sheets, files shared with you, and the trash, with search, create, rename, copy, share, file in a drive, trash, restore and delete for good.
+
+- **Saving.** Changes save on their own about 1.5 seconds after typing stops, and again when the tab closes. Every save carries the version it started from; if someone else saved in between, the editor stops and offers *Use the saved version*, *Save mine as a copy* or *Keep mine*. Files are capped at 10 MB (pictures at 2 MB each).
+- **One editor at a time.** Opening a file takes a 60-second edit lease, renewed every 20 seconds. Anyone else who opens it watches: they see each save within about 8 seconds and get *Start editing* once the editor leaves. This is not live co-editing; that is in Univer's paid edition.
+- **Sharing.** The owner (and people who manage the file) add people as viewers or editors, or open it to the whole company as viewers or editors. A file filed in a Drive folder also follows that drive: drive viewers can view, drive editors and managers can manage. It then shows up in the folder under *Docs and Sheets*. Admins can manage files whose owner's account was deleted. Deactivated people lose access straight away.
+- **History.** An earlier version is kept every ten minutes of editing and whenever a different person starts saving; the newest 100 stay. Any of them can be restored (what was there is kept in the history too) or copied to a new file.
+- **Import and export.** Sheets import and export `.xlsx` (with ExcelJS, MIT, loaded only when used) and `.csv`/`.tsv`. Kept: sheets, values, formulas with their results, number formats, fonts, fills, borders, alignment, merges, column widths, row heights, hidden rows/columns, frozen panes. Not kept: charts, pivot tables, images, comments, conditional formatting, data validation. CSV text that looks like a formula is imported as text and exported with a leading apostrophe. *Print or save as PDF* prints Docs and Sheets through the browser. Docs have no `.docx` import or export yet.
+- **Phones** open files read-only; editing needs a computer or tablet.
+
+Everything is enforced in the database: row-level security on every Office table, and every change goes through a `SECURITY DEFINER` function that checks the caller's access (`private.office_role_for`). The browser never writes the tables directly.
+
+### Deploy order
+
+1. Apply `supabase/migrations/20261205120001_office.sql` (after the Drive migrations, which it builds on).
+2. Optionally regenerate `src/integrations/supabase/types.ts`; the frontend doesn't need it.
+3. Deploy the frontend (`npm ci` installs the Univer presets and ExcelJS). No Node server changes, no new environment variables.
+
+Univer is about 2 MB gzipped and is only downloaded when someone opens a Doc or Sheet; the rest of Flow doesn't load it. Flow's own Radix packages are pinned to the versions they had before, because Univer brings newer ones and two copies of Radix's layer code stop dialogs opened from menus from closing properly.
+
+### Testing locally
+
+- Frontend: `npx vitest run src/test/office-convert.test.ts src/test/office-session.test.tsx` (converters, print, saving, conflicts, leases, read-only modes).
+- Database: on a throwaway database with all migrations applied, `psql -U postgres < supabase/tests/office_checks.sql` runs 97 checks as different signed-in people (owners, editors, viewers, strangers, drive members, deactivated users, anonymous). Every line should read `PASS`. Never run it against the production project; `.env.local` points there.
+
+### Licences and the paid edition
+
+Only Univer's free presets are used (`@univerjs/presets` and `@univerjs/preset-*`, all Apache-2.0). Univer's paid edition adds `.xlsx`/`.docx` import and export, printing, live co-editing, charts and pivot tables; Flow covers the first two for Sheets with ExcelJS and its own print code. Don't add `@univerjs-pro/*` packages without a licence.
+
 ## Project info
 
 **URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
