@@ -1,15 +1,17 @@
 import { useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ChevronDown, FolderPlus, Inbox, KeyRound, MoreHorizontal, Pencil, Plus, SquarePen, Trash2 } from 'lucide-react';
+import { AlertCircle, ChevronDown, Clock, FolderPlus, Inbox, KeyRound, MoreHorizontal, Pencil, Plus, Settings, SquarePen, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useAccounts, useFolderActions, useOverview, useRemoveAccount, useUpdateAccount } from '../api';
+import { useScheduled } from '../prefs-api';
 import { openCompose } from '../compose-store';
 import { accountName, folderIcon } from '../format';
 import { mailHref } from '../location';
+import { openSettings } from '../ui-store';
 import type { MailAccount, MailFolder } from '../types';
 import { AccountDialog } from './AccountDialog';
 import { AccountTile } from './AccountTile';
@@ -50,6 +52,8 @@ export default function MailSidebar({ onNavigate }: { onNavigate?: () => void })
   const update = useUpdateAccount();
   const remove = useRemoveAccount();
   const folders = useFolderActions();
+  const scheduled = useScheduled((accounts.data?.length ?? 0) > 0);
+  const scheduledCount = scheduled.data?.length ?? 0;
 
   const activeAccount = pathname.split('/')[2] ?? null;
   const activeFolder = activeAccount ? search.get('folder') || 'INBOX' : null;
@@ -61,13 +65,34 @@ export default function MailSidebar({ onNavigate }: { onNavigate?: () => void })
     <nav aria-label="Mailboxes" className="w-full min-w-0 overflow-hidden pb-4 pl-2 pr-3 pt-2">
       <button
         type="button"
-        onClick={() => { openCompose({ accountId: activeAccount ?? list[0]?.id }); onNavigate?.(); }}
+        onClick={() => { openCompose({ accountId: activeAccount ?? list[0]?.id, kind: 'new' }); onNavigate?.(); }}
         disabled={list.length === 0}
         className="flex h-8 w-full items-center gap-2 rounded-md border border-sidebar-border bg-background px-2 text-[13px] text-foreground transition-colors hover:bg-muted/60 disabled:opacity-50"
       >
         <SquarePen className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
         New message
       </button>
+
+      <div className="mt-1 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => { openSettings('signatures'); onNavigate?.(); }}
+          className={cn(rowClass(false), 'min-w-0 flex-1 text-left')}
+        >
+          <Settings className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">Settings</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => { openSettings('later'); onNavigate?.(); }}
+          disabled={list.length === 0}
+          aria-label={scheduledCount > 0 ? `${scheduledCount} scheduled` : 'Scheduled mail'}
+          className={cn(rowClass(false), 'relative w-9 justify-center px-0')}
+        >
+          <Clock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          {scheduledCount > 0 ? <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden /> : null}
+        </button>
+      </div>
 
       {accounts.isLoading ? (
         <div className="mt-4 space-y-2 px-2" aria-busy="true">

@@ -1,5 +1,7 @@
 import { createImapClient, createImapPool, createSmtpTransport, testConnection } from './connect.js';
 import { createMailRouter, createUnavailableRouter } from './routes.js';
+import { createPrefsStore } from './prefs.js';
+import { startMailScheduler } from './scheduler.js';
 import { createSealer } from './secrets.js';
 import { createMailStore } from './store.js';
 
@@ -30,12 +32,16 @@ export function createMail(env = process.env, log = console) {
   const allowPrivate = String(env.MAIL_ALLOW_PRIVATE_HOSTS ?? '').toLowerCase() === 'true' && env.NODE_ENV !== 'production';
   if (allowPrivate) log.warn('Mail: MAIL_ALLOW_PRIVATE_HOSTS is on. Accounts may reach local addresses. Never use this on a public server.');
   const store = createMailStore({ supabaseUrl: env.VITE_SUPABASE_URL, serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY });
+  const prefs = createPrefsStore({ supabaseUrl: env.VITE_SUPABASE_URL, serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY });
   const pool = createImapPool();
+  const connector = { createImapClient, createSmtpTransport, testConnection };
+  startMailScheduler({ env, prefs, store, sealer, connector, pool, allowPrivate, log });
   return createMailRouter({
     store,
+    prefs,
     sealer,
     pool,
-    connector: { createImapClient, createSmtpTransport, testConnection },
+    connector,
     allowPrivate,
     allowedOrigins,
     log,

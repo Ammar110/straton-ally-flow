@@ -14,6 +14,13 @@ export const FOLDER_ICONS: Record<Exclude<FolderRole, null>, LucideIcon> = {
 };
 
 export const folderIcon = (role: FolderRole): LucideIcon => (role ? FOLDER_ICONS[role] : Folder);
+
+/** The colour dot a category keeps in the list, the message and its settings. */
+const CATEGORY_TINTS: Record<string, string> = {
+  slate: 'bg-slate-500', red: 'bg-red-500', amber: 'bg-amber-500', green: 'bg-emerald-500', blue: 'bg-sky-500',
+  indigo: 'bg-indigo-500', violet: 'bg-violet-500', rose: 'bg-rose-500', teal: 'bg-teal-500',
+};
+export const categoryDot = (color: string) => CATEGORY_TINTS[color] ?? CATEGORY_TINTS.slate;
 export const fileIcon = File;
 
 /** Short date for a list row: time today, "Yesterday", day and month, or a full date. */

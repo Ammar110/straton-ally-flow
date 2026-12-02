@@ -87,11 +87,17 @@ export async function roleFolder(client, role, { create = true } = {}) {
 }
 
 /** IMAP SEARCH criteria for the list's search box and filters. */
-export function searchCriteria({ query, filter, gmail = false } = {}) {
+export function searchCriteria({ query, filter, from, to, subject, since, before, gmail = false } = {}) {
   const criteria = {};
   if (filter === 'unread') criteria.seen = false;
   if (filter === 'starred') criteria.flagged = true;
-  const q = String(query ?? '').replace(/[\r\n"\\]+/g, ' ').trim().slice(0, 200);
+  const term = (value) => String(value ?? '').replace(/[\r\n"\\]+/g, ' ').trim().slice(0, 200);
+  if (from) criteria.from = term(from);
+  if (to) criteria.to = term(to);
+  if (subject) criteria.subject = term(subject);
+  if (since) criteria.since = since;
+  if (before) criteria.before = before;
+  const q = term(query);
   if (q) {
     if (gmail) criteria.gmraw = q;
     else criteria.or = [{ subject: q }, { from: q }, { to: q }, { body: q }];
@@ -399,6 +405,32 @@ export async function deleteMessages(client, path, uids) {
   }
   await moveMessages(client, path, uids, trash);
   return { permanent: false };
+}
+
+/** Copies messages into another folder, keeping the originals where they are. */
+export async function copyMessages(client, path, uids, destination) {
+  if (destination === path) return;
+  const lock = await client.getMailboxLock(path);
+  try {
+    const copied = await client.messageCopy(uids.join(','), destination, { uid: true });
+    if (!copied) throw new MailError(409, 'copy_failed', 'The messages could not be copied. They may already be gone.');
+  } finally {
+    lock.release();
+  }
+}
+
+/** A whole message as it arrived, to forward it as an attachment or to print it. */
+export async function readRawMessage(client, path, uid, maxBytes = 40 * 1024 * 1024) {
+  const lock = await client.getMailboxLock(path);
+  try {
+    const msg = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
+    if (!msg?.source) throw new MailError(404, 'not_found', 'This message is no longer here.');
+    const raw = Buffer.isBuffer(msg.source) ? msg.source : Buffer.from(msg.source);
+    if (raw.length > maxBytes) throw new MailError(413, 'too_large', 'This message is too large to copy in full.');
+    return raw;
+  } finally {
+    lock.release();
+  }
 }
 
 export async function appendMessage(client, path, raw, flags = []) {

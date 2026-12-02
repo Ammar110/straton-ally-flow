@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Inbox } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useAccounts, useOverview } from './api';
 import { AccountDialog } from './components/AccountDialog';
 import { ComposeHost } from './components/Compose';
+import { MailSettings } from './components/MailSettings';
+import { ShortcutsDialog } from './components/Shortcuts';
 import { MessageList } from './components/MessageList';
 import { MessageView } from './components/MessageView';
+import { openCompose } from './compose-store';
 import { useMailView } from './location';
+import { openShortcuts } from './ui-store';
 
 /** Mail: each person's own mailboxes, read and written through Flow's server. */
 export default function MailPage() {
@@ -15,6 +19,27 @@ export default function MailPage() {
   const overview = useOverview((accounts.data?.length ?? 0) > 0);
   const { view, go } = useMailView();
   const [adding, setAdding] = useState(false);
+
+  // c writes, / searches, ? shows the shortcuts; only outside a text field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const node = event.target as HTMLElement | null;
+      if (node?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === '?') {
+        event.preventDefault();
+        openShortcuts();
+      } else if (event.key.toLowerCase() === 'c') {
+        event.preventDefault();
+        openCompose({ accountId: view.accountId ?? accounts.data?.[0]?.id, kind: 'new' });
+      } else if (event.key === '/') {
+        event.preventDefault();
+        window.dispatchEvent(new Event('mail:focus-search'));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [accounts.data, view.accountId]);
 
   if (accounts.isLoading) return <div className="h-full" />;
 
@@ -81,6 +106,8 @@ export default function MailPage() {
         )}
       </section>
       <ComposeHost />
+      <MailSettings />
+      <ShortcutsDialog />
     </div>
   );
 }

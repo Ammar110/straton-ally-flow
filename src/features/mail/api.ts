@@ -1,7 +1,8 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { authHeader, driveBase } from '@/features/drive/server';
 import type {
-  AccountOverview, Attachment, FullMessage, ListFilter, MailAccount, MessagePage, MessageRef, MessageSummary, Provider, ServerSettings, UnifiedPage,
+  AccountOverview, Attachment, FullMessage, Importance, ListFilter, ListSearch, MailAccount, MessagePage, MessageRef, MessageSummary, Provider,
+  Sensitivity, ServerSettings, UnifiedPage,
 } from './types';
 
 /** How often open lists and counts look for new mail. */
@@ -13,7 +14,7 @@ export class MailApiError extends Error {
   }
 }
 
-async function call<T>(path: string, init: { method?: string; json?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function call<T>(path: string, init: { method?: string; json?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${driveBase()}/api/mail${path}`, {
@@ -55,6 +56,7 @@ export const mailKeys = {
   lists: ['mail', 'list'] as const,
   list: (accountId: string, folder: string, query: string, filter: ListFilter) => ['mail', 'list', accountId, folder, query, filter] as const,
   unified: (query: string, filter: ListFilter) => ['mail', 'list', 'unified', query, filter] as const,
+  scheduled: ['mail', 'scheduled'] as const,
   message: (ref: MessageRef) => ['mail', 'message', ref.accountId, ref.folder, ref.uid] as const,
   thread: (ref: MessageRef) => ['mail', 'thread', ref.accountId, ref.folder, ref.uid] as const,
 };
@@ -131,13 +133,17 @@ function invalidateAll(client: QueryClient) {
 
 // ---- Lists and messages ----
 
-export function useMessages(accountId: string | null, folder: string, query: string, filter: ListFilter) {
+const advanced = (search: ListSearch) => ({
+  from: search.from, to: search.to, subject: search.subject, since: search.since, before: search.before,
+});
+
+export function useMessages(accountId: string | null, folder: string, search: ListSearch, filter: ListFilter) {
   return useInfiniteQuery({
-    queryKey: mailKeys.list(accountId ?? '', folder, query, filter),
+    queryKey: [...mailKeys.list(accountId ?? '', folder, search.query, filter), advanced(search)],
     enabled: Boolean(accountId),
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => call<MessagePage>(`/accounts/${accountId}/messages${q({
-      folder, page: pageParam, q: query, filter: filter === 'all' ? undefined : filter,
+      folder, page: pageParam, q: search.query, filter: filter === 'all' ? undefined : filter, ...advanced(search),
     })}`, { signal }),
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
     refetchInterval: POLL_MS,
@@ -146,11 +152,11 @@ export function useMessages(accountId: string | null, folder: string, query: str
 }
 
 /** Every inbox together. More is a larger limit, since the newest of each inbox decide the order. */
-export function useUnified(query: string, filter: ListFilter, limit: number, enabled = true) {
+export function useUnified(search: ListSearch, filter: ListFilter, limit: number, enabled = true) {
   return useQuery({
-    queryKey: [...mailKeys.unified(query, filter), limit],
+    queryKey: [...mailKeys.unified(search.query, filter), limit, advanced(search)],
     enabled,
-    queryFn: ({ signal }) => call<UnifiedPage>(`/unified${q({ limit, q: query, filter: filter === 'all' ? undefined : filter })}`, { signal }),
+    queryFn: ({ signal }) => call<UnifiedPage>(`/unified${q({ limit, q: search.query, filter: filter === 'all' ? undefined : filter, ...advanced(search) })}`, { signal }),
     refetchInterval: POLL_MS,
     placeholderData: keepPreviousData,
   });
@@ -283,7 +289,7 @@ export interface OutgoingAttachment {
   /** base64, for a file from this computer */
   data?: string;
   /** an attachment of a message in the same mailbox, when forwarding */
-  ref?: { folder: string; uid: number; part: string };
+  ref?: { folder: string; uid: number; part: string; raw?: boolean };
 }
 
 export interface Outgoing {
@@ -292,6 +298,12 @@ export interface Outgoing {
   bcc: string;
   subject: string;
   text: string;
+  /** The formatted body; text is the fallback for mail apps that show only text. */
+  html?: string;
+  importance?: Importance;
+  sensitivity?: Sensitivity;
+  readReceipt?: boolean;
+  deliveryReceipt?: boolean;
   inReplyTo?: string;
   references?: string[];
   attachments: OutgoingAttachment[];
@@ -312,6 +324,16 @@ export function useSend() {
     mutationFn: ({ accountId, mail }: { accountId: string; mail: Outgoing }) =>
       call<{ ok: true; warnings: string[] }>(`/accounts/${accountId}/send`, { method: 'POST', json: wire(mail) }),
     onSuccess: () => invalidateAll(client),
+  });
+}
+
+/** Sends at a later time; the server keeps it and sends it when it is due. */
+export function useScheduleSend() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ accountId, sendAt, mail }: { accountId: string; sendAt: Date; mail: Outgoing }) =>
+      call<{ scheduled: { id: string } }>(`/accounts/${accountId}/schedule`, { method: 'POST', json: { send_at: sendAt.toISOString(), mail: wire(mail) } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: mailKeys.scheduled }),
   });
 }
 

@@ -1,14 +1,19 @@
 import { useSyncExternalStore } from 'react';
 import type { OutgoingAttachment } from './api';
 
-/** What the composer starts with: empty, a reply, a forward, or a saved draft. */
+/** What a composer starts with: empty, a reply, a forward, a draft or a template. */
 export interface ComposeSeed {
   accountId?: string;
+  /** new, reply or forward, so the right signature is added by itself. */
+  kind?: 'new' | 'reply' | 'forward' | 'draft';
   to?: string;
   cc?: string;
   bcc?: string;
   subject?: string;
+  /** Plain text, as a reply and a forward start. */
   text?: string;
+  /** HTML, when a draft or a template already has it. */
+  html?: string;
   inReplyTo?: string;
   references?: string[];
   attachments?: OutgoingAttachment[];
@@ -18,13 +23,14 @@ export interface ComposeSeed {
   focusBody?: boolean;
 }
 
-interface ComposeState {
-  /** Changes each time the composer opens, so it starts fresh. */
-  key: number;
+export interface ComposeWindow {
+  id: number;
   seed: ComposeSeed;
+  minimized: boolean;
+  expanded: boolean;
 }
 
-let state: ComposeState | null = null;
+let state: ComposeWindow[] = [];
 let counter = 0;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
@@ -37,14 +43,25 @@ const store = {
   },
 };
 
+/** Opens another composer; several can be open at once, as in Outlook. */
 export function openCompose(seed: ComposeSeed = {}) {
   counter += 1;
-  state = { key: counter, seed };
+  state = [...state, { id: counter, seed, minimized: false, expanded: false }];
   emit();
 }
 
-export function closeCompose() {
-  state = null;
+export function closeCompose(id: number) {
+  state = state.filter((window) => window.id !== id);
+  emit();
+}
+
+export function setComposeMinimized(id: number, minimized: boolean) {
+  state = state.map((window) => (window.id === id ? { ...window, minimized } : window));
+  emit();
+}
+
+export function setComposeExpanded(id: number, expanded: boolean) {
+  state = state.map((window) => (window.id === id ? { ...window, expanded } : window));
   emit();
 }
 

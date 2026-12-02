@@ -185,6 +185,11 @@ describe('message parts and search', () => {
     assert.equal(searchCriteria({}), null);
     assert.deepEqual(searchCriteria({ filter: 'unread' }), { seen: false });
     assert.deepEqual(searchCriteria({ query: 'invoice', filter: 'starred', gmail: true }), { flagged: true, gmraw: 'invoice' });
+    const fields = searchCriteria({ from: 'ana@x.com', subject: 'quote', since: new Date('2026-01-01T00:00:00Z'), before: new Date('2026-02-01T00:00:00Z') });
+    assert.equal(fields.from, 'ana@x.com');
+    assert.equal(fields.subject, 'quote');
+    assert.equal(fields.since.toISOString(), '2026-01-01T00:00:00.000Z');
+    assert.equal(fields.before.toISOString(), '2026-02-01T00:00:00.000Z');
     assert.equal(searchCriteria({ query: 'a"b\r\nc' }).or[0].subject, 'a b c');
   });
 
@@ -231,6 +236,30 @@ describe('composing', () => {
     assert.ok(!html.includes('<script>'));
     assert.match(html, /<blockquote/);
     assert.match(html, /<a href="https:\/\/example.com">/);
+  });
+
+  it('sends the formatted body with importance and receipts', async () => {
+    const draft = readDraft({
+      to: 'ana@example.com', subject: 'Quote', text: 'Plain', html: '<p>Quote</p>',
+      importance: 'high', sensitivity: 'private', readReceipt: true, deliveryReceipt: true,
+    });
+    assert.equal(draft.html, '<p>Quote</p>');
+    assert.equal(draft.importance, 'high');
+    assert.equal(draft.sensitivity, 'private');
+    const built = await buildMessage({ email: 'me@example.com', display_name: 'Me' }, draft);
+    const raw = built.raw.toString();
+    assert.match(raw, /Importance: High/);
+    assert.match(raw, /X-Priority: 1/);
+    assert.match(raw, /Sensitivity: Private/);
+    assert.match(raw, /Disposition-Notification-To: me@example.com/);
+    assert.match(raw, /Return-Receipt-To: me@example.com/);
+  });
+
+  it('refuses an oversized body and takes a whole message by reference', () => {
+    assert.throws(() => readDraft({ to: 'a@b.co', html: 'x'.repeat(500_001) }), /too long/);
+    assert.equal(readDraft({ to: 'a@b.co', importance: 'nonsense' }).importance, 'normal');
+    const draft = readDraft({ to: 'a@b.co', attachments: [{ ref: { folder: 'INBOX', uid: 3, part: 'raw', raw: true, filename: 'note.eml' } }] });
+    assert.deepEqual(draft.refs, [{ folder: 'INBOX', uid: 3, raw: true, filename: 'note.eml' }]);
   });
 
   it('keeps Bcc out of what is sent but in the saved copy', async () => {
