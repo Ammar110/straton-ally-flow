@@ -18,7 +18,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { format, addHours } from 'date-fns';
-import { formatBytes, namesToTokens, QUICK_EMOJI, splitComposerMentions, tokensToNames } from '../format';
+import { formatBytes, namesToTokens, splitComposerMentions, tokensToNames } from '../format';
 import { formatLink, formatSelection, type FormatAction, type FormatResult } from '../composer-format';
 import { useCancelScheduledMessage, useScheduleMessage, useScheduledMessages } from '../api';
 import type { ChatMessage, DirectoryPerson } from '../types';
@@ -27,6 +27,7 @@ import { InJamMark } from '../presence';
 import { cancelUpload, retryUpload, startUpload, useUploads, type ChatUpload } from '../chat-outbox';
 import { VideoRecordingPanel, VoiceRecordingPanel } from './RecordingPanel';
 import { AttachFromDriveDialog } from './AttachFromDriveDialog';
+import { EmojiPicker } from './EmojiPicker';
 import { clearDraft, readDraft, saveDraft } from '../drafts';
 
 /** Pseudo-person so "@assistant" shows up in mention suggestions. Never stored as a mention token. */
@@ -695,20 +696,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <Smile className="h-4 w-4" />
             </ComposerIconButton>
           </PopoverTrigger>
-          <PopoverContent side="top" align="start" className="w-auto p-1.5">
-            <div className="grid grid-cols-6 gap-0.5">
-              {QUICK_EMOJI.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => insertAtCaret(emoji)}
-                  className="flex h-8 w-8 items-center justify-center rounded text-lg hover:bg-muted"
-                  aria-label={`Insert ${emoji}`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
+          <PopoverContent side="top" align="start" className="w-auto p-0">
+            <EmojiPicker onPick={(emoji) => insertAtCaret(emoji)} />
           </PopoverContent>
         </Popover>
         <ComposerIconButton label="Mention someone" onClick={() => { insertAtCaret('@'); setMentionQuery(''); }}><AtSign className="h-4 w-4" /></ComposerIconButton>

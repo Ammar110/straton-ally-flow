@@ -27,6 +27,10 @@ export interface DirectoryPerson {
   status: 'active' | 'inactive' | 'locked';
   department_id?: string | null;
   department?: string | null;
+  /** Work details from the employee record, when the directory returns them. */
+  employee_id?: string | null;
+  phone?: string | null;
+  joining_date?: string | null;
 }
 
 export interface Reaction {

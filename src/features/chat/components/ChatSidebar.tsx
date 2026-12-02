@@ -282,9 +282,9 @@ function ChannelRow({
         <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
           {channel.mention_count > 9 ? '9+' : channel.mention_count}
         </span>
-      ) : unread && channel.kind === 'dm' ? (
-        <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
-          {channel.unread_count > 9 ? '9+' : channel.unread_count}
+      ) : unread ? (
+        <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold tabular-nums text-primary-foreground">
+          {channel.unread_count > 99 ? '99+' : channel.unread_count}
         </span>
       ) : null}
     </Link>

@@ -10,10 +10,12 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCreateTask } from '@/features/projects/api';
 import { chatKeys, useDeleteMessage, useEditMessage, useFileLink, useSetMessageLabels, useToggleReaction } from '../api';
-import { dayLabel, formatBytes, QUICK_EMOJI, RichText, timeLabel, tokensToNames } from '../format';
+import { dayLabel, formatBytes, RichText, timeLabel, tokensToNames } from '../format';
 import { MESSAGE_LABELS, labelDefinition, labelsOf } from '../labels';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
-import { ProfileHoverCard } from './ProfileHoverCard';
+import { ProfileTrigger } from './ProfilePanel';
+import { EmojiPicker } from './EmojiPicker';
+import { useQuickEmoji } from '../emoji';
 import type { Attachment, ChatMessage, DirectoryPerson } from '../types';
 import { Composer } from './Composer';
 import { PersonAvatar } from './PersonAvatar';
@@ -77,6 +79,7 @@ function RegularMessageItem({
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [reactOpen, setReactOpen] = useState(false);
+  const { quick: quickEmoji, save: saveQuickEmoji } = useQuickEmoji(user?.id);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [forwardOpen, setForwardOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
@@ -159,9 +162,9 @@ function RegularMessageItem({
             {timeLabel(message.created_at).replace(/ [AP]M$/, '')}
           </span>
         ) : (
-          <ProfileHoverCard person={message.author_kind === 'user' ? author : undefined}>
+          <ProfileTrigger person={message.author_kind === 'user' ? author : undefined}>
             <PersonAvatar tinted person={author} assistant={isAssistant} presence={message.author_kind === 'user'} />
-          </ProfileHoverCard>
+          </ProfileTrigger>
         )}
       </div>
 
@@ -169,9 +172,9 @@ function RegularMessageItem({
         {!compact ? (
           <div className="flex items-baseline gap-2">
             {message.author_kind === 'user' ? <InJamMark userId={message.user_id} className="-mr-0.5 self-center" /> : null}
-            <ProfileHoverCard person={message.author_kind === 'user' ? author : undefined}>
-              <span className="truncate text-[14px] font-semibold leading-5">{authorName}</span>
-            </ProfileHoverCard>
+            <ProfileTrigger person={message.author_kind === 'user' ? author : undefined}>
+              <span className="truncate text-[14px] font-semibold leading-5 hover:underline">{authorName}</span>
+            </ProfileTrigger>
             {message.author_kind === 'user' ? <StatusEmoji userId={message.user_id} className="self-center" /> : null}
             {isAssistant ? (
               <span className="text-[12px] text-muted-foreground">AI</span>
@@ -313,7 +316,7 @@ function RegularMessageItem({
             !menuOpen && !reactOpen && 'hidden group-hover:flex group-focus-within:flex sm:hidden sm:group-hover:flex sm:group-focus-within:flex',
           )}
         >
-          {canReact ? QUICK_EMOJI.slice(0, 3).map((emoji) => (
+          {canReact ? quickEmoji.slice(0, 3).map((emoji) => (
             <ActionButton key={emoji} label={`React ${emoji}`} onClick={() => react(emoji)}>
               <span className="text-[15px] leading-none" aria-hidden>{emoji}</span>
             </ActionButton>
@@ -325,23 +328,15 @@ function RegularMessageItem({
                   <SmilePlus className="h-4 w-4" />
                 </ActionButton>
               </PopoverTrigger>
-              <PopoverContent side="top" align="end" collisionPadding={8} className="w-auto p-1.5">
-                <div className="grid grid-cols-6 gap-0.5">
-                  {QUICK_EMOJI.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => {
-                        react(emoji);
-                        setReactOpen(false);
-                      }}
-                      className="flex h-8 w-8 items-center justify-center rounded text-lg hover:bg-muted"
-                      aria-label={`React with ${emoji}`}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
+              <PopoverContent side="top" align="end" collisionPadding={8} className="w-auto p-0">
+                <EmojiPicker
+                  quick={quickEmoji}
+                  onQuickChange={saveQuickEmoji}
+                  onPick={(emoji) => {
+                    react(emoji);
+                    setReactOpen(false);
+                  }}
+                />
               </PopoverContent>
             </Popover>
           ) : null}
@@ -367,7 +362,7 @@ function RegularMessageItem({
                   <DropdownMenuSubTrigger><SmilePlus className="mr-2 h-4 w-4" />React with</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className="w-52">
                     <div className="grid grid-cols-6 gap-0.5 p-1">
-                      {QUICK_EMOJI.map((emoji) => (
+                      {quickEmoji.map((emoji) => (
                         <button
                           key={emoji}
                           type="button"
@@ -379,6 +374,10 @@ function RegularMessageItem({
                         </button>
                       ))}
                     </div>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setReactOpen(true)}>
+                      <SmilePlus className="mr-2 h-4 w-4" /> More emoji…
+                    </DropdownMenuItem>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
               ) : null}
